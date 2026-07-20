@@ -4,49 +4,19 @@
 // Estilo 100% Tailwind (Regra 1). Estilo inline só onde não há classe equivalente:
 // gradiente cônico do donut e larguras dinâmicas de barra (exceções justificadas).
 import { useEffect, useState, useCallback } from 'react';
-import { RefreshCw, FileText, CheckCircle2, Clock, TrendingUp, AlertCircle, Building2, Zap, Droplet, Wifi, Home, Receipt } from 'lucide-react';
+import { RefreshCw, FileText, CheckCircle2, Clock, TrendingUp, AlertCircle, Building2, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { getDashboardData, type DashboardData, type DashboardScope, type PriorityKind, type KpiFilter } from '../services/supabase';
+import { getDashboardData, type DashboardData, type DashboardScope, type KpiFilter } from '../services/supabase';
 import { getErrorMessage } from '../lib/getErrorMessage';
 import { useCompanyOptions } from '../hooks/useCompanyOptions';
 import Alert from '../components/atoms/Alert';
-import StatusBadge from '../components/StatusBadge';
-import { fmtMoney, fmtDate } from '../lib/format';
-
-const MONTHS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-const MONTHS_FULL = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-
-// Cor (CSS var do @theme) por status — usada no donut e na legenda.
-const STATUS_VAR: Record<string, string> = {
-  pago: 'var(--color-status-success-fg)',
-  'a vencer': 'var(--color-status-info-fg)',
-  vencido: 'var(--color-status-error-solid)',
-  pendente: 'var(--color-status-neutral-fg)',
-  prorrogado: 'var(--color-status-prorrogado-fg)',
-  baixado: 'var(--color-status-baixado-fg)',
-  'cartório': 'var(--color-status-warning-fg)',
-  protestado: 'var(--color-status-error-fg)',
-};
-const statusColor = (s: string): string => STATUS_VAR[s] ?? 'var(--color-slate-300)';
-
-// Paleta cíclica para donuts sem cor semântica por categoria (tipos de conta/pagamento).
-// Só tokens --color-status-* já validados ≥3:1 sobre branco (preenchimento gráfico, 1.4.11).
-const DONUT_PALETTE = [
-  'var(--color-status-info-fg)',        // #1d4ed8 azul
-  'var(--color-status-success-fg)',     // #15803d verde
-  'var(--color-status-warning-fg)',     // #b45309 âmbar
-  'var(--color-status-error-fg)',       // #b91c1c vermelho
-  'var(--color-status-source-fg)',      // #0f766e teal
-  'var(--color-status-prorrogado-fg)',  // #7c3aed violeta
-  'var(--color-status-baixado-fg)',     // #0e7490 ciano
-  'var(--color-status-neutral-fg)',     // #475569 slate
-];
-const paletteColor = (label: string, i: number): string =>
-  label === 'outros' || label === 'não informado' ? 'var(--color-slate-300)' : DONUT_PALETTE[i % DONUT_PALETTE.length];
-
-const PRIORITY_ICON: Record<PriorityKind, LucideIcon> = {
-  agua: Droplet, luz: Zap, internet: Wifi, telefone: Receipt, aluguel: Home, tributo: Receipt, outro: Receipt,
-};
+import { fmtMoney } from '../lib/format';
+import { MONTHS, MONTHS_FULL } from '../components/dashboard/constants';
+import { statusColor, paletteColor } from '../components/dashboard/chartColors';
+import { BreakdownDonut } from '../components/dashboard/BreakdownDonut';
+import { MonthlyFlow } from '../components/dashboard/MonthlyFlow';
+import { RankingList } from '../components/dashboard/RankingList';
+import { PriorityList } from '../components/dashboard/PriorityList';
 
 // Rótulo pt-BR do filtro ativo (indicador no cabeçalho).
 const KPI_FILTER_LABEL: Record<KpiFilter, string> = {
@@ -241,7 +211,7 @@ export default function Dashboard() {
             </div>
             <span className="text-xs text-slate-500">valores em R$</span>
           </div>
-          <MonthlyFlow data={data} />
+          <MonthlyFlow flow={data?.monthlyFlow ?? []} />
         </div>
 
         {/* Donuts na mesma linha: situação, tipos de conta, tributos e formas de pagamento */}
@@ -298,7 +268,7 @@ export default function Dashboard() {
                 <p className="text-xs text-slate-500">Maiores valores no período</p>
               </div>
             </div>
-            <SupplierRanking data={data} />
+            <RankingList rows={data?.supplierRanking ?? []} />
           </div>
 
           <div className="card p-3">
@@ -309,7 +279,7 @@ export default function Dashboard() {
                 <p className="text-xs text-slate-500">Água, luz, internet, aluguel, tributos e vencidas</p>
               </div>
             </div>
-            <PriorityList data={data} />
+            <PriorityList rows={data?.priorityAccounts ?? []} />
           </div>
         </div>
       </section>
@@ -317,127 +287,12 @@ export default function Dashboard() {
   );
 }
 
-// ── sub-componentes (locais, não exportados) ────────────────────────────────
-
-function MonthlyFlow({ data }: { data: DashboardData | null }) {
-  const flow = data?.monthlyFlow ?? [];
-  const max = Math.max(1, ...flow.flatMap((d) => [d.aPagar, d.pago]));
-  return (
-    <div>
-      <div className="flex items-end gap-1.5 h-28">
-        {flow.map((d) => (
-          <div key={d.month} className="flex-1 flex flex-col items-center justify-end h-full gap-1">
-            <div className="flex items-end gap-0.5 w-full justify-center h-full">
-              {/* altura dinâmica → inline style (sem classe Tailwind equivalente) */}
-              <div className="w-[42%] max-w-4 bg-slate-300 rounded-t-sm transition-all" style={{ height: `${(d.aPagar / max) * 100}%` }} title={`A pagar: ${fmtMoney(d.aPagar)}`} />
-              <div className="w-[42%] max-w-4 bg-brand rounded-t-sm transition-all" style={{ height: `${(d.pago / max) * 100}%` }} title={`Pago: ${fmtMoney(d.pago)}`} />
-            </div>
-            <span className="text-xs text-slate-500">{MONTHS[d.month]}</span>
-          </div>
-        ))}
-      </div>
-      <div className="flex gap-4 justify-center mt-2">
-        <span className="inline-flex items-center gap-1.5 text-xs text-slate-600"><span className="h-2 w-3.5 rounded-xs bg-slate-300" /> A pagar</span>
-        <span className="inline-flex items-center gap-1.5 text-xs text-slate-600"><span className="h-2 w-3.5 rounded-xs bg-brand" /> Pago</span>
-      </div>
-    </div>
-  );
-}
-
-// Donut genérico (conic-gradient + furo central + legenda). Reusado pelos três
-// gráficos do Dashboard: situação por status, tipos de conta e formas de pagamento.
-type DonutSeg = { key: string; label: string; count: number };
-
-function BreakdownDonut({ segs, colorFor }: { segs: DonutSeg[]; colorFor: (label: string, i: number) => string }) {
-  const total = segs.reduce((s, x) => s + x.count, 0) || 1;
-  // Soma cumulativa sem mutar variável de closure no render (React Compiler).
-  const stops = segs.map((s, i) => {
-    const start = segs.slice(0, i).reduce((acc, x) => acc + x.count, 0);
-    const a = (start / total) * 360;
-    const b = ((start + s.count) / total) * 360;
-    return `${colorFor(s.label, i)} ${a}deg ${b}deg`;
-  });
-  return (
-    <div className="flex items-center gap-4">
-      <div className="relative w-[120px] h-[120px] shrink-0">
-        {/* gradiente cônico → inline style (sem equivalente Tailwind) */}
-        <div className="w-full h-full rounded-full" style={{ background: `conic-gradient(${stops.join(', ') || 'var(--color-slate-200) 0deg 360deg'})` }} />
-        <div className="absolute inset-4 rounded-full bg-white flex flex-col items-center justify-center shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)]">
-          <span className="font-mono text-xl font-semibold text-slate-900 leading-none">{total}</span>
-          <span className="text-xs text-slate-500 mt-0.5">contas</span>
-        </div>
-      </div>
-      <div className="flex-1 min-w-0 flex flex-col gap-1">
-        {segs.map((s, i) => (
-          <div key={s.key} className="flex items-center gap-2 text-xs">
-            <span className="h-2.5 w-2.5 rounded-xs shrink-0" style={{ background: colorFor(s.label, i) }} />
-            <span className="text-slate-700 capitalize flex-1 truncate">{s.label}</span>
-            <span className="font-mono text-slate-900 font-semibold">{s.count}</span>
-            <span className="text-slate-600 w-9 text-right">{Math.round((s.count / total) * 100)}%</span>
-          </div>
-        ))}
-        {!segs.length && <span className="text-xs text-slate-500">Sem contas no período.</span>}
-      </div>
-    </div>
-  );
-}
+// ── sub-componente local (não exportado) ────────────────────────────────────
 
 // Situação por status: cor semântica por nome de status (ignora o índice da paleta).
+// Fica local porque só o dashboard de vencimentos tem o donut de situação (o financeiro
+// usa apenas Natureza/Tipo). Delega ao BreakdownDonut compartilhado.
 function StatusDonut({ data }: { data: DashboardData | null }) {
   const segs = (data?.statusBreakdown ?? []).map((s) => ({ key: s.status, label: s.status, count: s.count }));
   return <BreakdownDonut segs={segs} colorFor={(label) => statusColor(label)} />;
-}
-
-function SupplierRanking({ data }: { data: DashboardData | null }) {
-  const rows = data?.supplierRanking ?? [];
-  const max = Math.max(1, ...rows.map((r) => r.value));
-  if (!rows.length) return <p className="text-xs text-slate-500 py-4">Sem contas no período.</p>;
-  return (
-    <div>
-      {rows.map((r, i) => (
-        <div key={r.name} className="flex items-center gap-2 py-0.5">
-          <span className={`shrink-0 h-5 w-5 rounded-full text-xs font-bold flex items-center justify-center ${i < 3 ? 'bg-brand-dark text-white' : 'bg-slate-200 text-slate-600'}`}>{i + 1}</span>
-          <div className="flex-1 min-w-0">
-            <div className="flex justify-between gap-2 mb-0.5">
-              <span className="text-xs font-medium text-slate-700 truncate">{r.name}</span>
-              <span className="font-mono text-xs font-semibold text-slate-900 whitespace-nowrap">{fmtMoney(r.value)}</span>
-            </div>
-            <div className="h-1 rounded-full bg-slate-100 overflow-hidden">
-              {/* largura dinâmica → inline style */}
-              <div className="h-full bg-brand rounded-full transition-all" style={{ width: `${Math.max(2, (r.value / max) * 100)}%` }} />
-            </div>
-          </div>
-          <span className="shrink-0 text-xs text-slate-500 w-14 text-right">{r.count} conta(s)</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function PriorityList({ data }: { data: DashboardData | null }) {
-  const rows = data?.priorityAccounts ?? [];
-  if (!rows.length) return <p className="text-xs text-slate-500 py-4">Nenhuma conta crítica ou prioritária no período.</p>;
-  return (
-    <div className="flex flex-col gap-1">
-      {rows.map((r) => {
-        const Icon = PRIORITY_ICON[r.kind];
-        const err = r.critical || r.status === 'vencido';
-        return (
-          <div key={r.id} className={`flex items-center gap-2 px-2.5 py-1 rounded-lg border border-l-2 ${err ? 'bg-status-error-bg border-status-error-border border-l-status-error-solid' : 'bg-white border-slate-200/80 border-l-brand'}`}>
-            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${err ? 'bg-status-error-solid/10 text-status-error-fg' : 'bg-brand/10 text-brand'}`}>
-              <Icon size={13} />
-            </span>
-            <div className="flex-1 min-w-0">
-              <div className="text-xs font-medium text-slate-700 truncate">{r.supplier}</div>
-              {/* slate-600 (não slate-500): nas linhas críticas o card é bg-status-error-bg
-                  (vermelho-claro) e slate-500 dá 4,35:1 (reprova AA); slate-600 dá ~7:1. */}
-              <div className="text-xs text-slate-600">vence {fmtDate(r.due)}</div>
-            </div>
-            <span className={`font-mono text-xs font-semibold whitespace-nowrap ${err ? 'text-status-error-fg' : 'text-slate-900'}`}>{fmtMoney(r.amount)}</span>
-            <StatusBadge value={r.status} />
-          </div>
-        );
-      })}
-    </div>
-  );
 }
