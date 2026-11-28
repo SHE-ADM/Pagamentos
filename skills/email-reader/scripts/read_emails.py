@@ -6,7 +6,7 @@ Deduplicação: tabela email_control no Supabase (message_id UNIQUE).
 Nunca reprocessa um e-mail já registrado, independente de onde o script rodar.
 """
 
-import os, sys, re, time, socket, imaplib, email, argparse, logging, csv, json, tempfile, faulthandler, unicodedata, ipaddress
+import os, sys, re, time, socket, imaplib, email, argparse, logging, csv, json, tempfile, faulthandler, unicodedata, ipaddress, hashlib
 import urllib.request, urllib.error, urllib.parse, http.cookiejar, http.client
 from difflib import SequenceMatcher
 from html import unescape as html_unescape
@@ -557,6 +557,8 @@ CSV_OUTPUT.mkdir(parents=True, exist_ok=True)
 # Bucket de Storage onde os PDFs anexados sao publicados (migration 021).
 # O frontend gera URL assinada a partir do source_file = nome do arquivo.
 STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "attachments")
+# Trecho do SHA-256 acrescentado ao nome quando ele ja esta ocupado no bucket.
+_ATTACHMENT_HASH_CHARS = 12
 
 KEYWORDS_DEFAULT = [
     "boleto", "nota fiscal", "nf-e", "nfe", "fatura",
@@ -883,7 +885,7 @@ class SupabaseControl:
             urllib.request.urlopen(req, timeout=10)
             return True
         except urllib.error.HTTPError as e:
-            body = e.read().decode()
+            body = _http_error_detail(e)
             if "duplicate" in body.lower() or e.code == 409:
                 return False   # já existe — normal
             log.exception(f"Erro ao registrar no Supabase: {e.code} {body[:150]}")
@@ -1232,47 +1234,79 @@ class SupabaseControl:
             return base
         return _next_free_invoice_number(base, existing)
 
-    def upload_attachment(self, pdf_path) -> bool:
-        """Publica o PDF no bucket de Storage (service_role, ignora RLS).
+    def upload_attachment(self, pdf_path) -> "Path":
+        """Publica o anexo no Storage SEM NUNCA SOBRESCREVER e devolve o caminho publicado.
 
-        A chave do objeto e o proprio nome do arquivo (= source_file gravado em
-        financial_account_control), para o frontend gerar a URL assinada direto.
-        Idempotente (x-upsert). Falha de upload e NAO-fatal: a conta ja foi
-        gravada; o anexo pode ser re-publicado depois. Retorna True em sucesso.
+        A chave do objeto e o nome do arquivo (= `source_file`), para o frontend gerar a URL
+        assinada direto. 🔴 O NOME NAO IDENTIFICA O DOCUMENTO: ele vem do remetente,
+        assunto, data e do que ja ha no disco LOCAL, entao uma maquina sem o cache (a base e
+        compartilhada dev+prod) repete o nome de outro documento — e o upsert fazia a conta
+        antiga passar a exibir o anexo errado.
+
+        Nome ocupado por conteudo DIFERENTE (ou que nao deu para conferir) => o arquivo ganha
+        uma copia com o hash do conteudo no nome, e e esse o caminho devolvido; quem chama
+        PRECISA usar o retorno. Conteudo IGUAL => mesmo nome (reprocessar e idempotente).
+
+        Falha de upload e NAO-fatal: a conta e gravada e o anexo pode ser re-publicado.
+        Falha de LEITURA ou de copia local LEVANTA `OSError`: seguir com o nome sem conferir
+        poderia vincular o documento errado.
         """
+        pdf_path = Path(pdf_path)
         if not self._available:
-            return False
-        try:
-            data = pdf_path.read_bytes()
-        except Exception as e:
-            log.warning(f"Falha ao ler PDF p/ upload {pdf_path.name}: {e}")
-            return False
-        key = urllib.parse.quote(pdf_path.name, safe="")
-        # Content-Type por extensão (PDF ou imagem) — para o frontend exibir o
-        # anexo corretamente pela URL assinada (antes era fixo em application/pdf).
+            return pdf_path
+        data = pdf_path.read_bytes()
+        if self._publish_object(pdf_path.name, data):
+            return pdf_path
+        digest = hashlib.sha256(data).hexdigest()[:_ATTACHMENT_HASH_CHARS]
+        alternative = pdf_path.with_name(f"{pdf_path.stem}_{digest}{pdf_path.suffix}")
+        alternative.write_bytes(data)
+        log.warning(f"  Anexo {pdf_path.name} não publicado com este nome (ocupado por outro "
+                    f"conteúdo ou não conferido) — usando {alternative.name}")
+        if not self._publish_object(alternative.name, data):
+            log.warning(f"Falha ao subir anexo {alternative.name}")
+        return alternative
+
+    def _publish_object(self, name: str, data: bytes) -> bool:
+        """True quando o objeto `name` esta no bucket com EXATAMENTE estes bytes."""
+        key = urllib.parse.quote(name, safe="")
+        url = f"{self.base}/storage/v1/object/{STORAGE_BUCKET}/{key}"
+        auth = {"apikey": self.key, "Authorization": f"Bearer {self.key}"}
+        # Content-Type por extensão (PDF ou imagem) — para o frontend exibir o anexo.
         content_type = _UPLOAD_CONTENT_TYPES.get(
-            Path(pdf_path).suffix.lower(), "application/octet-stream")
+            Path(name).suffix.lower(), "application/octet-stream")
         try:
             req = urllib.request.Request(
-                f"{self.base}/storage/v1/object/{STORAGE_BUCKET}/{key}",
-                data=data,
-                headers={
-                    "apikey":        self.key,
-                    "Authorization": f"Bearer {self.key}",
-                    "Content-Type":  content_type,
-                    "x-upsert":      "true",
-                },
-                method="POST",
-            )
-            urllib.request.urlopen(req, timeout=30)
-            return True
+                url, data=data, method="POST",
+                headers={**auth, "Content-Type": content_type, "x-upsert": "false"})
+            with urllib.request.urlopen(req, timeout=30):
+                return True
         except urllib.error.HTTPError as e:
-            body = e.read().decode(errors="replace")
-            log.warning(f"Falha ao subir anexo {pdf_path.name}: {e.code} {body[:150]}")
+            # `_http_error_detail`: ler o corpo tambem pode falhar, e isso nao pode escapar daqui.
+            log.info(f"  Upload de {name} recusado: {e.code} {_http_error_detail(e)[:150]}")
+        except Exception as e:  # noqa: BLE001 — rede; a conferencia abaixo decide
+            log.warning(f"Falha ao subir anexo {name}: {e}")
+        # Recusado (em geral porque ja existe) ou resposta perdida: so vale se o conteudo bate.
+        try:
+            req = urllib.request.Request(url, headers=auth)
+            with urllib.request.urlopen(req, timeout=60) as r:
+                same = r.read() == data
+        except Exception as e:  # noqa: BLE001 — sem conferir, o nome nao e usado
+            log.info(f"  Não foi possível conferir o objeto {name}: {e}")
             return False
-        except Exception as e:
-            log.warning(f"Falha ao subir anexo {pdf_path.name}: {e}")
-            return False
+        if same:
+            # Reaproveitado: a data de escrita NAO e renovada (ver `_ensure_reused_object`).
+            self.__dict__.setdefault("_reused_objects", {})[name] = data
+        return same
+
+    def _ensure_reused_object(self, name: str) -> None:
+        """Chamado com a conta JA gravada: garante que o objeto reaproveitado continua la.
+
+        Um objeto reaproveitado guarda a data antiga, entao a purga de orfaos (carencia de 24 h)
+        pode te-lo apagado antes de existir a linha que o referencia. Reenviar sem upsert o
+        recria quando falta e nao altera nada quando existe."""
+        data = getattr(self, "_reused_objects", {}).get(name)
+        if data is not None and not self._publish_object(name, data):
+            log.warning(f"Anexo reaproveitado não confirmado no Storage: {name}")
 
     def register_attachment(self, account_id: int, file_name: str,
                             size_bytes: int = 0, uploaded_by: str | None = None) -> bool:
@@ -1292,6 +1326,7 @@ class SupabaseControl:
         """
         if not self._available:
             return False
+        self._ensure_reused_object(file_name)
         payload = {
             "account_id":  account_id,
             "storage_key": file_name,
@@ -1314,8 +1349,8 @@ class SupabaseControl:
             urllib.request.urlopen(req, timeout=10)
             return True
         except urllib.error.HTTPError as e:
-            body = e.read().decode(errors="replace")
-            log.warning(f"Falha ao registrar anexo {file_name}: {e.code} {body[:150]}")
+            log.warning(f"Falha ao registrar anexo {file_name}: {e.code} "
+                        f"{_http_error_detail(e)[:150]}")
             return False
         except Exception as e:
             log.warning(f"Falha ao registrar anexo {file_name}: {e}")
@@ -2165,7 +2200,6 @@ class SupabaseControl:
         return "falha"
 
 
-import urllib.parse  # necessário para quote no is_processed
 
 # ---------------------------------------------------------------------------
 # Helpers de decodificação e utilitários
@@ -6643,12 +6677,23 @@ def _fetch_url(url: str, timeout: int = 30,
         return None
 
 
+# Sufixo do PDF baixado de LINK; o nome pode ganhar `_N` (disco) ou `_<hash>` (bucket).
+_LINK_PDF_TAG = "_link"
+_LINK_PDF_NAME_RE = re.compile(rf"{_LINK_PDF_TAG}(?:_[0-9a-f]+)*\.pdf$")
+
+
+def is_link_download_name(name: "str | None") -> bool:
+    """O anexo veio de um LINK do corpo? Importa porque link cujo download falhou nao consta em
+    `attachment_names`: o conjunto de um e-mail assim nunca e comprovadamente completo."""
+    return bool(_LINK_PDF_NAME_RE.search(name or ""))
+
+
 def _save_pdf_data(data: bytes, sender_email: str, subject: str,
                    received_at: str) -> "Path | None":
     date_tag    = received_at[:10].replace("-", "")
     sender_tag  = safe_filename((sender_email or "").split("@")[0], 20)
     subject_tag = safe_filename(subject, 30)
-    dest_name   = f"{sender_tag}_{subject_tag}_{date_tag}_link.pdf"
+    dest_name   = f"{sender_tag}_{subject_tag}_{date_tag}{_LINK_PDF_TAG}.pdf"
     dest_path   = PDF_INBOX / dest_name
     counter = 1
     while dest_path.exists():
@@ -7363,6 +7408,36 @@ def _settle_empty_images(ctrl, email_rec: dict, deferred: list, attachment_answe
     email_rec["notes"] = _NOTES_SEPARATOR.join(n for n in (email_rec.get("notes"), note) if n)
 
 
+def _publish_attachments(ctrl, saved_pdfs: list, email_rec: "dict | None") -> None:
+    """Publica TODOS os anexos antes de qualquer extracao, atualizando lista e nomes.
+
+    🔴 Depois daqui, nenhum nome de `saved_pdfs` ou `email_rec["attachment_names"]` aponta
+    para o objeto de OUTRO documento — uma excecao mais adiante grava o `email_control` com
+    eles. O nome e o publicado (conteudo conferido) ou, com o Storage fora, o nome com hash,
+    que fica ausente do bucket. Anexo que nao pode ser lido ou copiado sai das duas listas e
+    vira erro dele — os demais seguem."""
+    published, final_names = [], {}
+    for path in saved_pdfs:
+        try:
+            new_path = ctrl.upload_attachment(path)
+        except OSError as e:
+            log.exception(f"  Anexo não publicado: {path.name}")
+            final_names[path.name] = None
+            ctrl.register_error(
+                {**(email_rec or {}), "source_file": path.name}, "extracao_falhou",
+                f"Anexo não publicado e não extraído ({path.name}) — reprocessar o e-mail: {e}",
+                raw_payload={"source_file": path.name, "detalhe": str(e)},
+            )
+            continue
+        published.append(new_path)
+        final_names[path.name] = new_path.name
+    saved_pdfs[:] = published
+    names = (email_rec or {}).get("attachment_names")
+    if names:
+        kept = (final_names.get(n, n) for n in names.split(" | "))
+        email_rec["attachment_names"] = " | ".join(n for n in kept if n) or None
+
+
 def extract_and_store_accounts(saved_pdfs: list, message_id: str,
                                ctrl: "SupabaseControl",
                                email_rec: dict = None,
@@ -7386,6 +7461,9 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
     `email_rec["notes"]` (ver `_is_empty_image_row` / `_settle_empty_images`).
     🔴 Opt-in: so o process_message PERSISTE essa nota (`ctrl.register`). Num script de
     reprocesso a supressao ficaria sem rastro nenhum — ali o `sem_valor` segue como sempre.
+
+    🔴 `saved_pdfs` e `email_rec["attachment_names"]` sao ATUALIZADOS quando um anexo e
+    publicado com outro nome (ver `upload_attachment`).
 
     Liga cada conta ao e-mail por gmail_message_id; multiplos PDFs no mesmo
     e-mail recebem sufixo (#1, #2, ...) para nao colidir na chave unica.
@@ -7461,6 +7539,9 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
     # marca todas as contas do e-mail. O fornecedor LE BLANC e somado POR LINHA, adiante.
     le_blanc_ref = _has_le_blanc_reference(err_ctx.get("subject"), body_text,
                                            err_ctx.get("sender_email"))
+    # Publica no Storage SEMPRE e ANTES de tudo — o anexo fica disponivel para revisao mesmo
+    # quando a extracao falha, e o nome publicado e o que vale daqui em diante.
+    _publish_attachments(ctrl, saved_pdfs, email_rec)
     for pdf_path in saved_pdfs:
         try:
             attachment_sizes[pdf_path.name] = pdf_path.stat().st_size
@@ -7482,11 +7563,6 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
             pdf_lebianco = True   # curto-circuito da FLAG (a leitura acima ja aconteceu)
         if not le_blanc_ref and _has_le_blanc_reference(pdf_raw_text, pdf_path.name):
             le_blanc_ref = True   # reusa o texto ja lido — sem I/O extra
-
-        # Publica o PDF no Storage SEMPRE (antes da extracao) — assim o anexo fica
-        # disponivel para revisao manual mesmo quando a extracao falha por completo.
-        # Nao-fatal: se o upload falhar, a extracao segue normalmente.
-        ctrl.upload_attachment(pdf_path)
 
         # ONDA 3 — documento fiscal (CT-e/NF-e/CF-e/NFC-e) pela chave de acesso.
         # AQUI, no Passo 1, e nao nos 7 pontos de `skipped_nonpayable` do Passo 2: e um ponto
@@ -8266,8 +8342,9 @@ def _alura_fetch_nfse(mod, info: dict, ref_date):
     """(dados, pdf) da NFS-e buscada na prefeitura; (None, motivo) quando nao foi possivel.
 
     Retry/backoff porque o portal da prefeitura oscila; `_fetch_url` ja barra SSRF, limita o
-    tamanho e loga a falha. O arquivo tem nome DETERMINISTICO (por numero da nota): reprocessar
-    o e-mail reaproveita o mesmo objeto no Storage em vez de acumular copias."""
+    tamanho e loga a falha. O arquivo local tem nome DETERMINISTICO (por numero da nota); se o
+    bucket ja tiver outro conteudo nesse nome, a publicacao usa um nome com hash (nunca
+    sobrescreve)."""
     pdf_url = mod.nfse_pdf_url(info.get("nfse_url"))
     if not pdf_url:
         return None, "link da NFS-e ausente ou fora do padrão da prefeitura de São Paulo"
@@ -8341,10 +8418,11 @@ def _alura_store_document(ctrl, rec: dict, sk_supplier: int, kind: dict, doc: di
         rec["duplicate_of"] = existing.get("id")
         log.info(f"    [ALURA] {kind['label']} {printed} ja registrada (conta {existing.get('id')})")
         return ALURA_DUPLICATE
+    if kind["document_type"] == "nfse":
+        # A NFS-e nao passou pelo Passo 1 de anexos. ANTES do payload: o nome pode mudar.
+        pdf_path = ctrl.upload_attachment(pdf_path)
     payload = _alura_account_payload(ctrl, sk_supplier, kind, doc, pdf_path, message_id,
                                      received_at, rec.get("subject"), sender_email)
-    if kind["document_type"] == "nfse":
-        ctrl.upload_attachment(pdf_path)   # a NFS-e nao passou pelo Passo 1 de anexos
     new_id = ctrl.register_financial(payload)
     if not new_id:
         raise RuntimeError("falha ao gravar a conta")
@@ -8952,11 +9030,15 @@ def process_message(mail, uid: bytes, keywords: list,
         own_reason = own_collection_ignore_reason(subject, sender_email, body_text, saved_pdfs)
         if own_reason:
             log.info(f"    Conversa da cobranca propria — ignorado ({own_reason})")
+            # 🔴 Nada foi publicado, entao os nomes NAO entram em `attachment_names`: a tela
+            # /emails abriria um arquivo inexistente ou o de OUTRO documento com o mesmo nome.
+            unpublished = ", ".join(p.name for p in saved_pdfs)
             rec.update({
                 "status":           "ignorado",
-                "notes":            own_reason,
+                "notes":            _NOTES_SEPARATOR.join(n for n in (
+                    own_reason, unpublished and f"Anexos não publicados: {unpublished}") if n),
                 "has_attachment":   bool(saved_pdfs),
-                "attachment_names": " | ".join(p.name for p in saved_pdfs) or None,
+                "attachment_names": None,
             })
             if mark_seen:
                 mail.uid("store", uid, "+FLAGS", "\\Seen")
@@ -9776,9 +9858,14 @@ def run_reader(days: int = 0, all_: bool = False,
         criteria = "ALL"
     elif days > 0:
         since_day = _search_since(days, pending_api, known_ids, ctrl.latest_received_at())
-        if since_day < datetime.now().date() - timedelta(days=days):
+        requested = datetime.now().date() - timedelta(days=days)
+        # A margem sozinha recua um dia ate o primeiro e-mail do dia: e rotina, nao alerta.
+        if since_day < requested - timedelta(days=SINCE_MARGIN_DAYS):
             log.warning(f"  Janela AMPLIADA para {_imap_date(since_day)} (pedido: --days {days}) "
                         "— há e-mail pendente de API ou leitura em atraso")
+        elif since_day < requested:
+            log.info(f"  Janela estendida para {_imap_date(since_day)} (pedido: --days {days}) "
+                     "— margem de segurança sobre a última leitura ou pendência")
         criteria = f'SINCE "{_imap_date(since_day)}"'
     else:
         criteria = "UNSEEN"

@@ -10,6 +10,7 @@ import { suspendIdleLogout, resumeIdleLogout } from '../hooks/useIdleLogout';
 import { getEmailColumns } from '../hooks/useGridColumns';
 import { getErrorMessage } from '../lib/getErrorMessage';
 import { getStatusExplanation } from '../lib/getStatusExplanation';
+import { splitAttachmentNames } from '../lib/attachmentNames';
 import StatusBadge from '../components/StatusBadge';
 import Alert from '../components/atoms/Alert';
 import AttachmentViewer from '../components/AttachmentViewer';
@@ -579,7 +580,7 @@ export default function Emails() {
                             )}
                             {r.has_attachment && r.attachment_names && (
                               <div className="mb-3 flex flex-wrap gap-2">
-                                {r.attachment_names.split(',').map((f) => f.trim()).filter(Boolean).map((f) => (
+                                {splitAttachmentNames(r.attachment_names).map((f) => (
                                   <button
                                     key={f}
                                     type="button"

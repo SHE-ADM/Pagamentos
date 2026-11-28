@@ -41,7 +41,7 @@ load_dotenv(ROOT / ".env")
 
 import fiscal_key  # noqa: E402
 from read_emails import safe_filename  # noqa: E402
-from supabase_rest import RestError, rest_get, rest_write, storage_list  # noqa: E402
+from supabase_rest import rest_get, rest_write, storage_list  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("backfill-fiscal")

@@ -193,7 +193,7 @@ class _PipelineCtrl(_Ctrl):
         self.error_calls = []
 
     def upload_attachment(self, pdf_path):
-        return True
+        return pdf_path
 
     def register_financial(self, payload):
         self.financial_calls.append(dict(payload))

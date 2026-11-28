@@ -256,6 +256,7 @@ class ModoToleranteTest(unittest.TestCase):
         mail = mock.MagicMock()
         mail.uid.return_value = ("OK", [(b'9 (INTERNALDATE "19-Nov-2020 15:25:56 -0300" RFC822)', raw)])
         ctrl = mock.MagicMock()
+        ctrl.upload_attachment.side_effect = lambda pdf_path: pdf_path
         with mock.patch.object(R, "save_attachments", return_value=[Path("assinatura.png")]), \
                 mock.patch.object(R, "_attachment_text", return_value=""), \
                 mock.patch.object(R, "run_extraction",
@@ -350,6 +351,30 @@ class JanelaTest(unittest.TestCase):
     @staticmethod
     def _janela_pedida():
         return f'SINCE "{R._imap_date(datetime.now().date() - timedelta(days=1))}"'
+
+    def _logs_da_janela(self, dias_atras: int) -> list:
+        """Linhas `(nivel, texto)` sobre a janela, com a ultima leitura `dias_atras` dias atras."""
+        marca = (datetime.now(timezone.utc) - timedelta(days=dias_atras)).replace(hour=12, minute=0)
+        with self.assertLogs(R.log, level="INFO") as logs:
+            self._criterio_do_run(marca=marca.isoformat())
+        return [(r.levelname, r.getMessage()) for r in logs.records if "Janela" in r.getMessage()]
+
+    def test_margem_sobre_a_leitura_de_ontem_nao_e_alerta(self):
+        # Caso real de 28/11: toda madrugada, ate o 1o e-mail do dia, saia um WARNING de atraso.
+        linhas = self._logs_da_janela(1)
+        self.assertEqual([nivel for nivel, _ in linhas], ["INFO"], linhas)
+        self.assertIn("estendida", linhas[0][1])
+
+    def test_leitura_parada_alem_da_janela_pedida_continua_alertando(self):
+        linhas = self._logs_da_janela(2)
+        self.assertEqual([nivel for nivel, _ in linhas], ["WARNING"], linhas)
+        self.assertIn("AMPLIADA", linhas[0][1])
+
+    def test_leitura_do_dia_nao_registra_nada_sobre_a_janela(self):
+        marca = datetime.now(timezone.utc).isoformat()
+        with self.assertLogs(R.log, level="INFO") as logs:
+            self._criterio_do_run(marca=marca)
+        self.assertFalse([linha for linha in logs.output if "Janela" in linha])
 
     def test_run_reader_busca_com_a_janela_ampliada(self):
         """O call site: o critério entregue ao IMAP é o calculado, não o `--days` cru."""

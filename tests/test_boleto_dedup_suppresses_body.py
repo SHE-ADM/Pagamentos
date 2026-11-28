@@ -45,7 +45,7 @@ class FakeControl:
         self._dup = dup
 
     def upload_attachment(self, pdf_path):
-        return True
+        return pdf_path
 
     def company_cnpj(self):
         return None

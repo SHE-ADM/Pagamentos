@@ -118,10 +118,12 @@ class StorageKeyTest(unittest.TestCase):
     """A chave do objeto decide se o PDF recuperado sobrescreve algo — e se, ao retomar apos uma
     queda, o mesmo anexo gera a mesma chave em vez de duplicar."""
 
-    def _chave(self, objetos, payload=_PDF, filename="dacte.pdf"):
+    def _chave(self, objetos, payload=_PDF, filename="dacte.pdf", no_bucket=_PDF):
+        self.lidos = []
         return V.storage_key_for("fin@transportes.com.br", "BOLETO TRANSPORTE",
                                  "2026-07-15T10:00:00+00:00", filename, ".pdf",
-                                 payload, objetos)
+                                 payload, objetos,
+                                 ler=lambda chave: self.lidos.append(chave) or no_bucket)
 
     def test_nome_livre_sobe_com_a_base(self):
         chave, subir = self._chave({})
@@ -148,6 +150,19 @@ class StorageKeyTest(unittest.TestCase):
         chave, subir = self._chave(objetos)
         self.assertEqual(chave, "fin_BOLETO_TRANSPORTE_20260715_dacte.pdf")
         self.assertFalse(subir)
+
+    def test_mesmo_tamanho_com_outro_conteudo_nao_e_o_mesmo_anexo(self):
+        base = "fin_BOLETO_TRANSPORTE_20260715_dacte.pdf"
+        outro = b"X" * len(_PDF)
+        for no_bucket in (outro, None):          # None: nao deu para ler
+            with self.subTest(lido=no_bucket is not None):
+                chave, subir = self._chave({base: {"size": len(_PDF)}}, no_bucket=no_bucket)
+                self.assertTrue(subir)
+                self.assertNotEqual(chave, base)
+
+    def test_tamanho_diferente_nem_baixa_o_objeto(self):
+        self._chave({"fin_BOLETO_TRANSPORTE_20260715_dacte.pdf": {"size": 1}})
+        self.assertEqual(self.lidos, [])
 
     def test_conteudo_diferente_no_mesmo_nome_ganha_sufixo(self):
         objetos = {"fin_BOLETO_TRANSPORTE_20260715_dacte.pdf": {"size": 1}}

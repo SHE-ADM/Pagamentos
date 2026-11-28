@@ -32,6 +32,10 @@ BASE_DIR = Path(__file__).parents[1]
 load_dotenv(BASE_DIR / ".env")
 sys.path.insert(0, str(BASE_DIR / "skills" / "email-reader" / "scripts"))
 import read_emails as R  # noqa: E402
+from error_log_guard import (  # noqa: E402
+    file_digest, holding_error_cleanup, resolved_error_ids, stored_digest,
+    tracking_error_writes,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
                     handlers=[logging.StreamHandler(sys.stdout)])
@@ -94,9 +98,79 @@ def _patch_email_control(ctrl, mid: str, status: str, notes: str, has_att: bool)
     urllib.request.urlopen(req, timeout=15)
 
 
-def _delete_errors(ctrl, mid: str) -> None:
-    """Remove o(s) erro(s) antigo(s) deste e-mail (resolvido → some de /erros)."""
-    q = "?gmail_message_id=eq." + urllib.parse.quote(mid, safe="")
+# Desfechos em que o e-mail deixou de estar por resolver. 'pendente' e 'falha' ficam de fora.
+_RESOLVED_STATUSES = frozenset({"extraído", "recebido", "duplicidade", "ignorado"})
+
+
+def _get_rows(ctrl, path: str) -> list:
+    req = urllib.request.Request(ctrl.base + "/rest/v1/" + path, headers=ctrl.headers)
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read() or "[]")
+
+
+def _list_errors(ctrl, mid: str) -> list:
+    """Erros que o e-mail JÁ tem — consultados ANTES de reprocessar.
+
+    Falha de consulta devolve [] (nada será apagado): um erro velho a mais em /erros é ruído;
+    um erro que some é conta perdida sem sinal."""
+    try:
+        q = urllib.parse.quote(mid, safe="")
+        return _get_rows(ctrl, "email_processing_errors?select=id,source_file,error_type"
+                               "&gmail_message_id=eq." + q)
+    except Exception as e:  # noqa: BLE001 — fail-closed para o DELETE, com log
+        log.warning(f"Não foi possível listar os erros antigos — nenhum será removido: {e}")
+        return []
+
+
+def _registered_attachments(ctrl, mid: str) -> "set | None":
+    """Anexos que a leitura anterior registrou; None quando a consulta falha (desconhecido)."""
+    try:
+        q = urllib.parse.quote(mid, safe="")
+        rows = _get_rows(ctrl, "email_control?select=attachment_names&message_id=eq." + q)
+        names = str((rows[0] if rows else {}).get("attachment_names") or "")
+        return {n.strip() for n in names.split("|") if n.strip()}
+    except Exception as e:  # noqa: BLE001 — fail-closed para o DELETE, com log
+        log.warning(f"Não foi possível ler os anexos anteriores — erros do e-mail preservados: {e}")
+        return None
+
+
+def _snapshot(ctrl, rows: list, attachments: "set | None") -> dict:
+    """`{nome: digest no Storage}` dos documentos antigos — ANTES de reprocessar."""
+    expected = (attachments or set()) | {r["source_file"] for r in rows if r.get("source_file")}
+    return {name: stored_digest(ctrl, name) for name in expected} if rows else {}
+
+
+def _reread_names(stored: dict, new_names: set) -> set:
+    """Quais documentos antigos foram baixados de novo nesta execução: MESMO conteúdo.
+
+    O nome não vale como prova (ver `error_log_guard`)."""
+    new_digests = {file_digest(R.PDF_INBOX / n) for n in new_names} - {None}
+    return {name for name, digest in stored.items() if digest in new_digests}
+
+
+def _errors_to_remove(rows: list, attachments: "set | None", stored: dict, rec: dict) -> list:
+    """Ids dos erros antigos que esta execução resolveu (regra em `resolved_error_ids`)."""
+    status = rec.get("status")
+    if not rows or (status not in _RESOLVED_STATUSES and status != "pendente"):
+        return []
+    new_names = {n.strip() for n in str(rec.get("attachment_names") or "").split("|")
+                 if n.strip()}
+    reread = _reread_names(stored, new_names)
+    solved = (status in _RESOLVED_STATUSES and attachments is not None
+              and set(stored) <= reread)
+    return resolved_error_ids(rows, reread, whole_email_solved=solved,
+                              api_error_type=R.API_ERROR_TYPE)
+
+
+def _delete_errors(ctrl, ids: list) -> None:
+    """Remove os erros ANTIGOS (resolvidos → somem de /erros).
+
+    🔴 Por ID, nunca pelo e-mail: o reprocessamento que termina 'pendente', 'ignorado' ou
+    parcial grava erros NOVOS sob o mesmo Message-ID, e apagá-los não deixaria nem conta nem
+    registro da falha."""
+    if not ids:
+        return
+    q = "?id=in.(" + urllib.parse.quote(",".join(str(i) for i in ids), safe=",") + ")"
     req = urllib.request.Request(ctrl.base + "/rest/v1/email_processing_errors" + q,
                                  method="DELETE",
                                  headers={**ctrl.headers, "Prefer": "return=minimal"})
@@ -209,25 +283,42 @@ def main():
                 log.info("  (nenhum anexo/imagem — cairia no corpo do e-mail)")
             return
 
-        rec = R.process_message(mail, uid, keywords, dry_run=False, mark_seen=False, ctrl=ctrl)
+        old_errors = _list_errors(ctrl, mid)   # antes: o que for gravado agora fica
+        old_attachments = _registered_attachments(ctrl, mid)
+        old_stored = _snapshot(ctrl, old_errors, old_attachments)
+        with tracking_error_writes(ctrl) as unwritten, holding_error_cleanup(ctrl):
+            rec = R.process_message(mail, uid, keywords, dry_run=False, mark_seen=False,
+                                    ctrl=ctrl)
         status  = (rec or {}).get("status")
         notes   = (rec or {}).get("notes") or "Reprocessado pelo pipeline completo"
         has_att = bool((rec or {}).get("has_attachment"))
         log.info(f"process_message → status={status} | has_attachment={has_att} | notes={notes}")
 
-        _patch_email_control(ctrl, mid, status, notes, has_att)
-        log.info(f"email_control atualizado → status={status}")
+        if status:
+            _patch_email_control(ctrl, mid, status, notes, has_att)
+            log.info(f"email_control atualizado → status={status}")
+        else:
+            # Excecao dentro do process_message (ja logada): gravar status nulo violaria a
+            # coluna e derrubaria o script antes da conferencia.
+            log.error("process_message não definiu status — email_control não alterado")
 
-        # Erro resolvido: remove o log antigo se não está mais em 'falha'.
-        if status and status != "falha":
-            _delete_errors(ctrl, mid)
-            log.info("email_processing_errors: erro(s) antigo(s) removido(s)")
+        # Só sai o erro que esta execução resolveu.
+        if unwritten:
+            log.warning(f"{len(unwritten)} erro(s) novo(s) não gravado(s) — antigos preservados")
+        else:
+            ids = _errors_to_remove(old_errors, old_attachments, old_stored, rec or {})
+            _delete_errors(ctrl, ids)
+            kept = [e["id"] for e in old_errors if e["id"] not in ids]
+            log.info(f"email_processing_errors: {len(ids)} erro(s) antigo(s) removido(s), "
+                     f"preservado(s): {kept or 'nenhum'}")
 
         # Conferência pós-reprocessamento (read-only): o remanejamento do sufixo #N pode ter
         # deixado anexo/curadoria na conta errada. Exit code 3 = reprocessou, mas há o que
         # conferir — distinto de 0 (tudo certo) e dos códigos de falha (1/2).
         if _conferir_contas(ctrl, mid):
             sys.exit(3)
+        if not status:
+            sys.exit(1)
     finally:
         try:
             mail.logout()

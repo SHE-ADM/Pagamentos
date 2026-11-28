@@ -18,7 +18,7 @@ Garantias travadas aqui (camadas do `extract_pdf` e o call site do `read_emails`
      e todo o resto (crédito, 400 desconhecido, 401/403/404/429/5xx, rede, chave ausente)
      continua sendo indisponibilidade;
   4. o nome do arquivo nunca decide a classificação;
-  5. recusa no caminho de texto não cai no fallback regex;
+  5. recusa no caminho de texto vira falha com o motivo da API;
   6. com a imagem recusada, a conta do boleto do MESMO e-mail é gravada, e o motivo real da
      recusa chega a /erros.
 """
@@ -270,24 +270,20 @@ class RecusaNoCaminhoDeTextoTest(unittest.TestCase):
                                   return_value=(self.TEXTO, "pdf_text")), \
                 mock.patch.object(E, "extract_fields_with_claude", side_effect=erro_do_claude), \
                 mock.patch.object(E, "extract_with_vision", side_effect=recusa_vision), \
-                mock.patch.object(E, "_try_barcode_vision", return_value=None), \
-                mock.patch.object(E, "build_record_regex", wraps=E.build_record_regex) as regex:
-            recs = E._extract_records(Path("boleto.pdf"))
-        return recs, regex
+                mock.patch.object(E, "_try_barcode_vision", return_value=None):
+            return E._extract_records(Path("boleto.pdf"))
 
-    def test_recusa_do_documento_vira_falha_e_nao_passa_pelo_regex(self):
-        recs, regex = self._run(_status_error(
+    def test_recusa_do_documento_vira_falha_com_o_motivo_da_api(self):
+        recs = self._run(_status_error(
             400, MSG_TIPO_DE_IMAGEM.replace("image", "document"), anthropic.BadRequestError))
-        regex.assert_not_called()
         self.assertEqual([r["extraction_source"] for r in recs], ["falha"])
         self.assertIn("Documento recusado pela API", recs[0]["processing_notes"])
 
-    def test_resposta_ilegivel_do_modelo_continua_caindo_no_regex(self):
-        # Contraprova: a guarda é ESPECÍFICA da recusa. Sem este caso, o teste acima passaria
-        # também se o fallback regex tivesse sido removido para toda e qualquer falha.
-        recs, regex = self._run(ValueError("resposta do modelo sem JSON"))
-        regex.assert_called_once()
-        self.assertNotEqual(recs[0]["extraction_source"], "erro_api")
+    def test_resposta_ilegivel_do_modelo_vira_falha_com_motivo_proprio(self):
+        # Contraprova: o motivo "recusado pela API" é ESPECÍFICO da recusa.
+        recs = self._run(ValueError("resposta do modelo sem JSON"))
+        self.assertEqual([r["extraction_source"] for r in recs], ["falha"])
+        self.assertIn("Leitura do texto pelo modelo falhou", recs[0]["processing_notes"])
 
 
 class _Controle(FakeControl):

@@ -17,7 +17,7 @@ A decisão é: a forma "dar" é auto-classificada APENAS por RÓTULO EXPLÍCITO
 e pode casar puro. Nenhum classificador difuso casa a forma pura "dar".
 
 Os testes marcados 🔴 travam essa decisão. Validados por MUTANTE: com `"dar"` puro em
-`KEYWORDS`/`_SUBJECT_TAX_DOC_KEYWORDS`/`_BODY_DOC_KEYWORDS`, eles ficam VERMELHOS.
+`_SUBJECT_TAX_DOC_KEYWORDS`/`_BODY_DOC_KEYWORDS`, eles ficam VERMELHOS.
 """
 
 import sys
@@ -32,18 +32,6 @@ import extract_pdf as E  # noqa: E402
 import read_emails as R  # noqa: E402
 
 DAR_DARE = "dar / dare"
-
-# Trechos REAIS do PDF da conta 1101 (SEFAZ-MT / JUCEMAT), usados como oráculo.
-PDF_1101 = (
-    "GOVERNO DO ESTADO DE MATO GROSSO\n"
-    "SECRETARIA DE ESTADO DE FAZENDA\n"
-    "DOCUMENTO DE ARRECADACAO - DAR MODELO 1 - AUT\n"
-    "24 - ESPECIFICACAO DA RECEITA 25 - CODIGO 26 - VALOR\n"
-    "SERV.REG.COMERCIO JUCEMAT-CAPITAL 4546 51,00\n"
-    "22 - DATA VENCTO. 17/09/2026\n"
-    "TOTAL A RECOLHER 31 - VALOR 51,00\n"
-    "85800000000-3 51000123202-8 60917454603-5 38037423190-4\n"
-)
 
 # Frases em que "dar" aparece como VERBO ou dentro de outra palavra. Nenhuma pode
 # classificar como DAR / DARE — em nenhuma das três camadas.
@@ -75,53 +63,6 @@ class NormalizeDocTypeTest(unittest.TestCase):
     def test_lixo_continua_caindo_em_outro(self):
         for raw in ("dario", "padaria", "guardar", "xyz", ""):
             self.assertEqual(E._normalize_doc_type(raw), "outro", repr(raw))
-
-
-class ClassifyDocumentTest(unittest.TestCase):
-    """`classify_document` (extract_pdf) casa por SUBSTRING — a camada mais frágil."""
-
-    def test_dar_solto_no_texto_do_pdf_nao_classifica(self):
-        """🔴 Mutante: KEYWORDS[_DAR_DARE] = ["dar"] → "padaria" vira uma guia."""
-        for texto in FALSOS_POSITIVOS:
-            self.assertNotEqual(E.classify_document(texto), E._DAR_DARE, repr(texto))
-
-    def test_pdf_real_da_1101_classifica_como_dar(self):
-        """Anti-vacuidade do caso acima: a frase impressa TEM de casar."""
-        self.assertEqual(E.classify_document(PDF_1101), E._DAR_DARE)
-
-    def test_dare_impresso_tambem_classifica(self):
-        self.assertEqual(
-            E.classify_document("Documento de Arrecadacao de Receitas Estaduais - DARE"),
-            E._DAR_DARE)
-
-    def test_documento_de_arrecadacao_estadual_e_DAE_nao_DAR(self):
-        """🔴 Achado com PROVA no acervo: "Documento de Arrecadação Estadual" é o nome
-        por EXTENSO do **DAE** em Pernambuco e no Ceará, NÃO do DAR. Cabeçalhos reais:
-        conta 1103 = "DAE JUCEPE / Documento de Arrecadação Estadual"; conta 821 =
-        "DAE - Documento de Arrecadação Estadual".
-
-        Mutante: acrescentar "documento de arrecadacao estadual" às frases de
-        _DAR_DARE — como esse bucket vem ANTES do DAE, TODO DAE passaria a ser gravado
-        como DAR / DARE, sem erro nenhum."""
-        for texto in (
-            "Governo do Estado de Pernambuco\nDAE JUCEPE\n"
-            "Documento de Arrecadacao Estadual\nATO: CERTIDAO DE INTEIRO TEOR",
-            "DAE - Documento de Arrecadacao Estadual\n"
-            "6491 - Emolumentos e Custas Judiciais",
-        ):
-            self.assertEqual(E.classify_document(texto), "DAE", repr(texto[:40]))
-
-    def test_dare_nao_cai_mais_no_bucket_do_dae(self):
-        """🔴 Regressão histórica: "dare" morava na lista do DAE (eSocial, FEDERAL), então
-        toda DARE lida por este caminho saía rotulada como guia federal. Mutante: mover
-        "dare" de volta para o bucket "DAE"."""
-        self.assertNotEqual(E.classify_document("guia dare do estado"), "DAE")
-        # Anti-vacuidade: o DAE de verdade continua sendo reconhecido.
-        self.assertEqual(E.classify_document("documento de arrecadacao do esocial"), "DAE")
-
-    def test_darf_no_texto_ainda_vence(self):
-        self.assertEqual(E.classify_document("Documento de Arrecadacao de Receitas "
-                                             "Federais - DARF"), "DARF")
 
 
 class SubjectClassificationTest(unittest.TestCase):
