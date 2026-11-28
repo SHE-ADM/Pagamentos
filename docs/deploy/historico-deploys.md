@@ -1,5 +1,82 @@
 # Histórico de deploys
 
+## 2026-11-28 (3º) — Fechamento dos achados do review (8ª cópia)
+
+`febraban.py` + `extract_pdf.py` + `read_emails.py` + manifesto, copiados pelo usuário.
+`check_deploy_parity.py` 34/34; SHA-256 de `read_emails.py` (`168B10E3…D04CA2`), `extract_pdf.py`
+(`CDC1911F…976608`) e do manifesto (`F2876CF2…028B91`) idênticos aos do DEV. O `febraban.py` não
+teve o hash impresso: está provado pela paridade contra esse mesmo manifesto.
+Execução do Email Reader depois da cópia (28/11, 16:15): exit 0, 1 e-mail novo ("Pagamento de pix",
+conta gravada a partir do corpo) e 44 duplicados.
+Primeiro anexo pela versão nova (28/11, 16:25): exit 0, conta 2768, objeto no bucket com o nome
+original (30.229 bytes, igual ao tamanho do vínculo), conferido por leitura. Só o caminho de nome
+livre foi exercido: recusa por nome ocupado e objeto reaproveitado seguem sem uso em produção.
+A conta 2768 (vencida em 12/11, fornecedor sk 1) foi conferida pelo Ricardo como correta.
+
+**O que foi ao ar:** leitura da recusa de envio não interrompe o anexo; objeto reaproveitado é
+recriado se faltar quando a conta é vinculada; linha de arrecadação depois de número longo é
+detectada, exigindo os cinco DVs. As correções da purga, dos reprocessadores e da varredura rodam
+só no DEV, e a de `/emails` vai ao ar com o merge. Detalhe:
+[docs/review/2026-11-28-Features-max-2.md](../review/2026-11-28-Features-max-2.md).
+
+## 2026-11-28 (2º) — Anexo não publicado e nível do aviso de janela (7ª cópia)
+
+`read_emails.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34 e SHA-256
+idêntico ao do DEV (`205E0135…BDCED`, `8E8418DB…CBAFC4`). Falta conferir uma execução do Email
+Reader com e-mail com anexo.
+
+**O que foi ao ar:** e-mail ignorado pela conversa da cobrança deixa `attachment_names` vazio e
+lista os nomes em "Observações"; recuar só a margem de um dia na janela de leitura sai como INFO.
+O histórico foi alinhado pela migration 155.
+
+## 2026-11-28 — Anexo sem sobrescrita e datas no registro do Vision (6ª cópia)
+
+`read_emails.py` + `extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py`
+34/34 e SHA-256 idêntico ao do DEV (`0428025A…2AF57CF`, `C84FEA5E…3349B5F`, `CE881436…601C625C`).
+Primeira execução registrada após a cópia (28/11, 12:23): exit 0, sem e-mail novo. O envio de
+anexo pela versão nova ainda não foi exercido.
+
+**O que foi ao ar:** o upload de anexo deixa de sobrescrever objeto existente (nome ocupado por
+outro conteúdo gera nome com hash, e todos os anexos são publicados antes da extração); no registro
+lido pelo Vision, guia mantém a data-limite, o Beneficiário Final volta a valer e a troca pela data
+impressa gera nota. Detalhe:
+[docs/review/2026-11-28-Features-max.md](../review/2026-11-28-Features-max.md).
+
+## 2026-11-27 (2º) — Extração: sem contingência por regex (5ª cópia)
+
+`febraban.py` + `extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34
+e SHA-256 idêntico ao do DEV (`5F4654E0…7FEB5F76`, `E63CA642…E967B60B`, `AFCA04E0…3A45A1D6`).
+
+**O que foi ao ar:** falha de leitura do texto vai ao Vision e, falhando, fica em `/erros`; o código
+impresso no texto entra no registro do Vision só com o valor confirmando; no boleto bancário, o
+fator vence a data presumida; no `.docx` com pagável no texto, a imagem embutida deixa de ser lida
+(removidos os usos publicados na 3ª cópia, que podiam criar conta de imagem alheia). Detalhe:
+[docs/review/2026-11-27-Features-max.md](../review/2026-11-27-Features-max.md).
+
+## 2026-11-27 — Extração: valor da contingência só de total rotulado (4ª cópia)
+
+`extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34 e SHA-256
+idêntico ao do DEV (`CC329A85…722F10` e `1AE98038…ED7ACD`), o que também encerra a conferência
+pendente da 3ª cópia. Comportamento substituído pela 5ª cópia.
+
+## 2026-11-26 — Extração: contingência por regex, releitura de JSON e linha digitável quebrada
+
+**Origem:** conta 2678 — o modelo devolveu JSON inválido e a contingência por regex gravou R$ 1,00
+(o "001" de "001-9") num boleto de R$ 716,14. A conta está corrigida no banco (conferida em 26/11).
+
+**Cópias** (feitas pelo usuário):
+1. `extract_pdf.py` + manifesto: releitura do JSON no caminho de texto e valor pelo código de barras.
+2. `febraban.py` + `extract_pdf.py` + manifesto: releitura também no Vision, nota de recusa, código
+   recuperado pelo Vision disputando o valor e escolha do bloco na linha quebrada.
+3. `extract_pdf.py` + manifesto: `.docx` sem valor tenta a imagem embutida. Paridade 34/34 exibida; **SHA-256 não conferido.**
+
+**Verificação:** cópias 1 e 2 com `check_deploy_parity.py` 34/34 e SHA-256 idêntico ao do DEV. Na
+3ª, a paridade sozinha não prova que o manifesto novo chegou: o esperado é `extract_pdf.py`
+`86D99068…064193` e `deploy-manifest.json` `C11FCA51…D87873`.
+Medição nos 2.380 PDFs do bucket (3.126 textos, 25 PDFs ilegíveis): 0 diferença na linha digitável
+extraída; 1.028 de 1.028 códigos com DV válido adotados. Detalhe:
+[docs/review/2026-11-26-Features-max.md](../review/2026-11-26-Features-max.md).
+
 ## 2026-11-24 (2º) — Email Reader: alerta ativo, exceção isolada, imagem decorativa e `duplicidade`
 
 **O que foi ao ar** (as quatro ressalvas do relatório do incidente de 18 a 21/11):

@@ -16,6 +16,20 @@
 
 ## Changelog (mais recente primeiro)
 
+**A `156` corrige os anexos das contas 521, 2373 e 1591** — aplicada via psql em 2026-11-28
+(ensaio em ROLLBACK antes; reexecução = "nada a corrigir"). Sem DDL. A 521 exibia o boleto da 525
+(sobrescrito pelo envio antigo): o original foi republicado do cache do DEV, com o hash no nome, e
+`source_file` religado. A 2373 exibia a NFS-e da 2396 e passou a exibir a DANFE 2752. A 1591 perdeu
+o vínculo para objeto ausente. Os 3 vínculos saíram por exclusão lógica. Lição: **tamanho igual não
+prova conteúdo igual** — os dois boletos trocados tinham o mesmo `size_bytes`.
+
+**A `155` tira de `attachment_names` os anexos nunca publicados** — aplicada via psql em
+2026-11-28 (ensaio em ROLLBACK + 3 mutantes de sonda antes; reexecução = 0 linhas). Sem DDL.
+33 e-mails ignorados pela conversa da cobrança própria listavam 36 nomes ausentes do bucket, e
+`/emails` oferecia botões que falhavam. Os nomes foram para `notes` ("Anexos não publicados"),
+com cópia local em `logs/migration155_backup.json`; status e `has_attachment` intactos. Lista
+fechada de ids: linha da mesma classe gravada antes da 7ª cópia do reader fica fora.
+
 **A `154` alinha o status do e-mail 3865 de `ignorado` para `duplicidade`** — aplicada via psql em
 2026-11-24 (reexecução = UPDATE 0 e sondas verdes; conferida por SELECT). Sem DDL, uma linha em
 `email_control`, nenhuma conta tocada. O e-mail "ENVIO DE NOTA FISCAL (00021851/1)" da 4R Ambiental
