@@ -83,7 +83,7 @@ class FakeControl:
         self.resolved_with = []   # (supplier_name, supplier_cnpj) vistos por resolve_supplier
 
     def upload_attachment(self, pdf_path):
-        return True
+        return pdf_path
 
     def company_cnpj(self):
         return OTIMOTEX_CNPJ

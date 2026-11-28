@@ -586,7 +586,9 @@ npm run test:e2e
 dev+prod; os destrutivos exigem `--dry-run` antes, sempre.
 🔴 **A purga do bucket nunca apaga objeto escrito há menos de 24 h** (`MIN_AGE_HOURS`): o leitor sobe
 o anexo ANTES de gravar a conta, e o de um run em andamento é indistinguível de um órfão. E a lista
-completa do que sai é gravada em `logs/` antes do primeiro DELETE — sem registro, não apaga.
+completa do que sai é gravada em `logs/` antes do primeiro DELETE — sem registro, não apaga. Cada
+lote é reconferido (referências, erros, e-mails abertos) antes e **depois** do DELETE: o que ganhou
+referência volta ao bucket, e **qualquer** falha após o DELETE restaura o lote.
 🔴 **O sufixo `#N` do `gmail_message_id` é POSICIONAL e o gravador faz UPSERT por ele** —
 reprocessar e-mail cuja leitura anterior gravou MENOS contas que anexos faz o mesmo id descrever
 OUTRO documento, e curadoria + anexo viajam presos ao id. `reprocess_message.py` confere e
@@ -723,10 +725,10 @@ válido com valor 10×; código corrompido não casa a 2ª via e nasce conta dup
 nas 3 fontes visuais, só se o valor bater). 🔴 **O descarte roda no FIM e é MARCADO**: o código dita o vencimento antes de
 sair, e a dedup não funde irmãs — **nem ambas descartadas** (veto por título distinto; ver a skill).
 
-🔴 **Resposta do modelo TRUNCADA nunca vira dado.** JSON cortado virava registro vazio e o e-mail
-era logado como `sem_valor` — a falha do EXTRATOR disfarçada de "documento sem valor". Custou 21
-boletos e **R$ 315.556,57**. Uma leitura pode devolver **N pagáveis** (array), mas só no caminho
-**visual**.
+🔴 **Resposta do modelo TRUNCADA nunca vira dado.** JSON cortado virava registro vazio logado como
+`sem_valor` — falha do EXTRATOR disfarçada: 21 boletos, **R$ 315.556,57**. **N pagáveis** (array) só
+no caminho **visual**. JSON malformado é relido 1×; 🔴 **não há contingência por regex**: texto não
+lido vai ao Vision e, falhando também, vira falha visível — nada é deduzido do texto (skill).
 
 **Dedup — 4 impressões**, nesta ordem, todas escopadas por `sk_supplier` (resolvido **antes** da
 dedup, nunca por texto de fornecedor):
@@ -851,8 +853,8 @@ invariante exaustivo (2^8) com anti-vacuidade dupla.
 registrar. `match_keyword` casa acrônimo de tributo por **palavra inteira** (substring pegaria
 "ca**das**tro"). A forma **negada** inverte o sentido: "**não** recebemos o seu pagamento" é
 cobrança. 🔴 **Conversa da NOSSA cobrança não vira conta** (`own_collection_ignore_reason`): cliente é
-ignorado antes do download. O título exige prefixo de resposta. 🔴 **Citar honorários no assunto ou no
-corpo, ou vir do Dr. Ricardo, SEMPRE GERA CONTA** (`_forces_account`); sem conta nem duplicata ⇒ `falha`.
+ignorado antes do download; **anexo não publicado não entra em `attachment_names`**. O título exige prefixo
+de resposta. 🔴 **Citar honorários no assunto ou no corpo, ou vir do Dr. Ricardo, SEMPRE GERA CONTA** (`_forces_account`); sem conta nem duplicata ⇒ `falha`.
 
 🔴 **Resolução de fornecedor:** CNPJ → CPF → nome → e-mail → auto-insert. **Identificador forte que
 não casou ⇒ fornecedor NOVO** (o e-mail de uma **plataforma** atribuía a conta ao primeiro que
@@ -945,7 +947,7 @@ congela o run **para sempre**) · IMAP fechado em `try/finally` · Claude API co
 🔴 **`.docx`: TRÊS CAMADAS, nesta ordem** — texto do XML → maior imagem embutida via Vision →
 falha explícita. **A camada 1 exige pagável PROVADO** (linha digitável, arrecadação ou PIX EMV):
 um `.docx` não é documento financeiro por natureza, e mandar o texto de qualquer Word ao Claude
-gastaria dinheiro em prosa e criaria conta espúria. Afrouxar depois é fácil; o inverso não.
+gastaria em prosa e criaria conta espúria. 🔴 **Com pagável no texto a imagem NÃO é lida** (outro doc).
 🔴 **Sem parser XML, de propósito** — o texto sai por regex, o que torna XXE/billion-laughs
 **estruturalmente impossíveis** sem `defusedxml`.
 🔴 **`attachment_kind`/`attachment_ext` são a FONTE ÚNICA da seleção de anexo** — eram três cópias
@@ -1179,6 +1181,8 @@ da janela sem registro). Cinco travas, nenhuma dispensável: o `media_type` da i
 com a **sonda** saudável só o e-mail que falhou é adiado; **todo adiado deixa linha `erro_api`**,
 que mantém a janela `SINCE` aberta; e **exceção ao tratar um e-mail vira `falha` DELE**
 (`_on_uid_crash`), nunca o fim do run. Detalhe: skill `.claude/skills/pipeline-extracao`.
+🔴 **O anexo NUNCA sobrescreve o bucket** (`upload_attachment`, sem upsert): nome ocupado por outro
+conteúdo gera nome com hash, **devolvido** pela função — todo call site usa o retorno.
 🔴 **Alerta ativo (`reader_alert.py`): e-mail adiado NO RUN e parado há 60 min avisa
 `READER_ALERT_TO`** (vazio = desligado; um aviso a cada 6 h) — exit 3 e Event Log por dois dias, e
 ninguém viu. `alerted_at` e `isolated_failures` moram no MESMO `raw_payload`: só

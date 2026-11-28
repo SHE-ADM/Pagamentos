@@ -37,6 +37,11 @@ PRESERVA TAMBEM o objeto RECEM-ESCRITO (menos de `MIN_AGE_HOURS`):
   indistinguivel de um orfao, e apaga-lo deixaria a conta que nasce segundos depois SEM o PDF,
   em silencio. Sem data legivel, tambem preserva. O que ficar de fora hoje cai na purga seguinte.
 
+RECONFERE DEPOIS DE APAGAR: cada lote e baixado para a memoria, reconferido, apagado e conferido
+  de novo; o que ganhou referencia no meio volta ao bucket. Objeto que nao baixa e preservado; o que
+  nao puder ser restaurado vai para `logs/purge_restore_<data>_<hora>/` e o run sai com 1. Se o
+  processo for morto entre o DELETE e a 2a leitura, resta o backup diario.
+
 IRREVERSIVEL. Use --dry-run primeiro (padrao do projeto). O backup diario (skill
 `backup-supabase`, 02:00) inclui o bucket, entao ha rede de seguranca.
 
@@ -49,8 +54,10 @@ Uso:
 """
 
 import argparse
+import http.client
 import json
 import logging
+import mimetypes
 import sys
 import tempfile
 import urllib.error
@@ -79,6 +86,8 @@ BASE = os.getenv("SUPABASE_URL")
 KEY = os.getenv("SUPABASE_SERVICE_KEY")
 BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "attachments")
 HEADERS = {"apikey": KEY, "Authorization": f"Bearer {KEY}", "Content-Type": "application/json"}
+
+_EMAILS_PATH = "email_control?select=message_id,sender_email,subject,status,received_at"
 
 # Status de e-mail cujo anexo AINDA pode virar conta — nunca apagar.
 KEEP_EMAIL_STATUSES = {"pendente", "falha"}
@@ -173,7 +182,7 @@ def _baixar(nome: str) -> "bytes | None":
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=60) as r:
             return r.read()
-    except (urllib.error.URLError, OSError, TimeoutError) as e:
+    except (OSError, http.client.HTTPException) as e:
         log.warning(f"  nao foi possivel baixar {nome}: {e}")
         return None
 
@@ -217,6 +226,114 @@ def _storage_remove(keys: list[str]) -> int:
         return len(json.loads(r.read()))
 
 
+def _referencias() -> dict:
+    """Chaves referenciadas por cada tabela. LEVANTA `RestError` em leitura incompleta."""
+    return {
+        "anexos": {a["storage_key"]
+                   for a in _rest("financial_account_attachment?select=storage_key")},
+        "sources": {f["source_file"] for f in
+                    _rest("financial_account_control?select=source_file&source_file=not.is.null")},
+        # ONDA 3 — o PDF de onde saiu uma chave de acesso fiscal NAO e orfao, mesmo sem conta
+        # nenhuma apontando para ele: CT-e/NF-e sem boleto e exatamente o documento que NUNCA
+        # vira conta. Sem esta terceira fonte, a purga apagaria justamente o que a migration 107
+        # registrou — irreversivelmente e reportando "orfaos removidos" com naturalidade.
+        "fiscais": {f["storage_key"] for f in
+                    _rest("fiscal_document?select=storage_key&storage_key=not.is.null")},
+    }
+
+
+def _ainda_sem_referencia(lote: list[str]) -> list[str]:
+    """O lote, menos o que ganhou protecao DEPOIS da leitura inicial.
+
+    A inspecao de conteudo leva minutos, e o reader (ou um reprocesso) pode gravar a conta de um
+    objeto reaproveitado nesse intervalo — ou falhar nele, deixando o e-mail em pendente/falha.
+    Roda imediatamente antes de cada DELETE."""
+    refs = set().union(*_referencias().values())
+    refs |= _erro_source_files(_rest("email_processing_errors?select=raw_payload"))
+    abertos = tuple(_protected_prefixes(_rest(_EMAILS_PATH)))
+    restantes = [n for n in lote if n not in refs and not n.startswith(abertos)]
+    for nome in sorted(set(lote) - set(restantes)):
+        log.info(f"    ~ {nome}  [passou a ser protegido durante a purga]")
+    return restantes
+
+
+def _baixar_lote(lote: list[str]) -> dict:
+    """`{nome: bytes}` do lote que sera apagado. O que nao baixar fica FORA (e e preservado):
+    sem copia nao ha como devolver o objeto se ele ganhar referencia durante o DELETE."""
+    copias = {}
+    for nome in lote:
+        dados = _baixar(nome)
+        if dados is None:
+            log.info(f"    ~ {nome}  [sem copia para restaurar]")
+        else:
+            copias[nome] = dados
+    return copias
+
+
+def _restaurar(nome: str, dados: bytes) -> bool:
+    """Devolve o objeto ao bucket SEM sobrescrever. True se ele esta la ao final. NUNCA levanta.
+
+    Recusa por nome ocupado so vale como sucesso se o conteudo for o mesmo."""
+    url = f"{BASE}/storage/v1/object/{BUCKET}/{urllib.parse.quote(nome, safe='')}"
+    tipo = mimetypes.guess_type(nome)[0] or "application/octet-stream"
+    req = urllib.request.Request(
+        url, data=dados, method="POST",
+        headers={**HEADERS, "Content-Type": tipo, "x-upsert": "false"})
+    try:
+        with urllib.request.urlopen(req, timeout=60):
+            return True
+    except (OSError, http.client.HTTPException) as e:
+        log.warning(f"  envio de {nome} recusado: {e}")
+    return _baixar(nome) == dados
+
+
+def _restaurar_ou_guardar(copias: dict, agora: datetime) -> bool:
+    """Restaura cada objeto; o que o Storage recusar vai para o disco. True se todos voltaram."""
+    falhas = [nome for nome, dados in copias.items() if not _restaurar(nome, dados)]
+    if not falhas:
+        return True
+    destino = PURGE_LOG_DIR / f"purge_restore_{agora.astimezone():%Y%m%d_%H%M%S}"
+    for nome in falhas:
+        # A chave pode ter "/" (anexo manual): vira um nome plano, sem sair da pasta.
+        caminho = destino / urllib.parse.quote(nome, safe="")[-200:]
+        try:
+            destino.mkdir(parents=True, exist_ok=True)
+            caminho.write_bytes(copias[nome])
+            log.error(f"  NAO restaurado: {nome} — copia em {caminho}")
+        except OSError:
+            log.exception(f"  NAO restaurado e sem copia em disco: {nome} — usar o backup diario")
+    return False
+
+
+def _apagar_lote(lote: list[str], agora: datetime) -> "int | None":
+    """Apaga o lote e devolve ao bucket o que ganhou referencia no meio. None = abortar o run.
+
+    Fecha a janela entre a reconferencia e o DELETE sem trava compartilhada (o reader roda em
+    outra maquina): reconfere DEPOIS de apagar. Linha gravada antes desta 2a leitura e vista
+    aqui; gravada depois, o proprio leitor reenvia o objeto (`_ensure_reused_object`).
+    LEVANTA `HTTPError` quando o DELETE e recusado."""
+    copias = _baixar_lote(lote)
+    # De novo, e so agora: o download leva tempo.
+    alvo = _ainda_sem_referencia(list(copias))
+    if not alvo:
+        return 0
+    try:
+        removidos = _storage_remove(alvo)
+    except (OSError, http.client.HTTPException, ValueError):
+        # Sem resposta nao se sabe o que saiu: devolver e inofensivo (nao sobrescreve).
+        _restaurar_ou_guardar({n: copias[n] for n in alvo}, agora)
+        raise
+    try:
+        voltar = set(alvo) - set(_ainda_sem_referencia(alvo))
+    except Exception:  # noqa: BLE001 — o lote ja saiu: QUALQUER falha aqui tem de restaurar
+        log.exception("Nao foi possivel conferir depois do DELETE — restaurando o lote")
+        _restaurar_ou_guardar({n: copias[n] for n in alvo}, agora)
+        return None
+    if voltar and not _restaurar_ou_guardar({n: copias[n] for n in sorted(voltar)}, agora):
+        return None
+    return removidos - len(voltar)
+
+
 def _protected_prefixes(emails: list[dict]) -> list[str]:
     """Prefixos de chave dos e-mails cujo anexo deve ser PRESERVADO.
 
@@ -234,6 +351,25 @@ def _protected_prefixes(emails: list[dict]) -> list[str]:
     return out
 
 
+def _apagar_em_lotes(apagar: list[str], agora: datetime) -> "int | None":
+    """Total removido, ou None quando o run foi interrompido (o motivo ja esta no log)."""
+    removidos = 0
+    for i in range(0, len(apagar), DELETE_BATCH):
+        try:
+            no_lote = _apagar_lote(apagar[i:i + DELETE_BATCH], agora)
+        except RestError as e:
+            log.error(f"Nao foi possivel reconferir as referencias — nada mais sera apagado: {e}")
+            return None
+        except (OSError, http.client.HTTPException, ValueError):
+            log.exception(f"Falha no lote {i // DELETE_BATCH + 1}")
+            return None
+        if no_lote is None:
+            return None
+        removidos += no_lote
+        log.info(f"  removidos {removidos}/{len(apagar)}")
+    return removidos
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true", help="lista o que seria apagado, sem apagar")
@@ -248,16 +384,8 @@ def main() -> int:
     # erro seria irreversivel e se reportaria como sucesso.
     try:
         objetos = _storage_list()
-        anexos = {a["storage_key"] for a in _rest("financial_account_attachment?select=storage_key")}
-        sources = {f["source_file"] for f in
-                   _rest("financial_account_control?select=source_file&source_file=not.is.null")}
-        # ONDA 3 — o PDF de onde saiu uma chave de acesso fiscal NAO e orfao, mesmo sem conta
-        # nenhuma apontando para ele: CT-e/NF-e sem boleto e exatamente o documento que NUNCA
-        # vira conta. Sem esta terceira fonte, a purga apagaria justamente o que a migration 107
-        # registrou — irreversivelmente e reportando "orfaos removidos" com naturalidade.
-        fiscais = {f["storage_key"] for f in
-                   _rest("fiscal_document?select=storage_key&storage_key=not.is.null")}
-        emails = _rest("email_control?select=message_id,sender_email,subject,status,received_at")
+        refs = _referencias()
+        emails = _rest(_EMAILS_PATH)
         erros = _rest("email_processing_errors?select=raw_payload")
     except RestError as e:
         log.error(f"Leitura incompleta — NADA foi apagado: {e}")
@@ -265,7 +393,8 @@ def main() -> int:
 
     erros_files = _erro_source_files(erros)
 
-    referenciados = anexos | sources | fiscais
+    fiscais = refs["fiscais"]
+    referenciados = refs["anexos"] | refs["sources"] | fiscais
     orfaos = [n for n in objetos if n not in referenciados]
     protegidos_pref = _protected_prefixes(emails)
 
@@ -323,15 +452,9 @@ def main() -> int:
         return 1
     log.info(f"  registro do que sera removido: {registro}")
 
-    removidos = 0
-    for i in range(0, len(apagar), DELETE_BATCH):
-        lote = apagar[i:i + DELETE_BATCH]
-        try:
-            removidos += _storage_remove(lote)
-            log.info(f"  removidos {removidos}/{len(apagar)}")
-        except urllib.error.HTTPError as e:
-            log.exception(f"Falha no lote {i // DELETE_BATCH + 1}: {e.code} {e.read()[:200]}")
-            return 1
+    removidos = _apagar_em_lotes(apagar, agora)
+    if removidos is None:
+        return 1
 
     log.info(f"\nOK: {removidos} objetos removidos; {len(preservar)} preservados.")
     return 0

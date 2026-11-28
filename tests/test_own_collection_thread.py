@@ -105,7 +105,7 @@ class _Ctrl:
 
     def upload_attachment(self, path):
         self.uploads.append(path)
-        return True
+        return path
 
     def company_cnpj(self):
         return "47273917000123"
@@ -165,7 +165,24 @@ class ProcessMessageTest(unittest.TestCase):
         self.assertEqual(rec["status"], "ignorado")
         self.assertEqual(ctrl.contas, [])
         self.assertEqual(ctrl.uploads, [], "sem conta a extrair, o anexo nao vai ao Storage")
-        self.assertEqual(ctrl.registrados[-1]["status"], "ignorado")
+        registrado = ctrl.registrados[-1]
+        self.assertEqual(registrado["status"], "ignorado")
+        # Nome nao publicado nunca vira link: fica so nas observacoes, para rastreio.
+        self.assertIsNone(registrado["attachment_names"])
+        self.assertTrue(registrado["has_attachment"])
+        self.assertTrue(registrado["notes"].startswith("Conversa interna"), registrado["notes"])
+        self.assertIn("Anexos não publicados: 251646.pdf", registrado["notes"])
+
+    def test_varios_anexos_nao_publicados_aparecem_todos_nas_observacoes(self):
+        rec, _ = _processa("RES: COBRANÇA OTIMOTEX TECIDO", "rose@otimotex.com.br", "Segue.",
+                           anexos=[Path("a.pdf"), Path("b.pdf")])
+        self.assertIn("Anexos não publicados: a.pdf, b.pdf", rec["notes"])
+
+    def test_sem_anexo_a_observacao_e_so_o_motivo(self):
+        rec, _ = _processa("RES: COBRANÇA OTIMOTEX TECIDO", "rose@otimotex.com.br", "Segue.")
+        self.assertEqual(rec["notes"],
+                         "Conversa interna sobre a cobrança, sem honorários — não é conta a pagar")
+        self.assertFalse(rec["has_attachment"])
 
     def test_resposta_de_cliente_que_escapou_do_run_reader_nao_gera_conta(self):
         rec, ctrl = _processa("Sobre o boleto", "financeiro@labuge.com.br", CORPO_2247)

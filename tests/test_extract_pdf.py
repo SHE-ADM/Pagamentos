@@ -217,12 +217,6 @@ class NormalizeBarcodeGuardsTest(unittest.TestCase):
         self.assertEqual(e.normalize_barcode_allow_misread(BARCODE_DV_RUIM), BARCODE_DV_RUIM)
         self.assertEqual(e.normalize_barcode(BARCODE_OK), BARCODE_OK)
 
-    def test_extract_barcode_nao_inventa_codigo_de_tabela_numerica(self):
-        # Fallback FROUXO do caminho de PDF: janela de digitos SEM ancora de rotulo.
-        # Numa tabela numerica ela cola numeros nao relacionados.
-        tabela = "1234 5678 9012 3456 7890 1234 5678 9012 3456 7890 1234 5678"
-        self.assertIsNone(e.extract_barcode(tabela))
-
     def test_fator_sem_data_de_referencia_usa_hoje(self):
         # Caminho `ref_date=None` -> datetime.now(timezone.utc): ficou SEM cobertura por
         # muito tempo e, na extração do módulo `febraban`, o cabeçalho escrito à mão
@@ -238,11 +232,6 @@ class NormalizeBarcodeGuardsTest(unittest.TestCase):
         self.assertFalse(e.is_boleto_barcode("1" * 48))
         self.assertTrue(e.is_boleto_barcode(BARCODE_OK))
         self.assertFalse(e.is_boleto_barcode("3" * 44))   # chave de acesso NF-e/CT-e
-
-    def test_extract_barcode_ainda_le_a_linha_digitavel_real(self):
-        self.assertEqual(
-            e.extract_barcode("23793.39100 90000.004375 07000.842000 3 15250000018190"),
-            BARCODE_OK)
 
 
 if __name__ == "__main__":

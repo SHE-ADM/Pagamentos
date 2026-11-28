@@ -322,7 +322,7 @@ class PdfCallSiteTest(unittest.TestCase):
             return None
 
         def upload_attachment(self, *a, **kw):
-            return None
+            return a[0]
 
         def register_attachment(self, *a, **kw):
             return None

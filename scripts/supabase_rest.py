@@ -17,6 +17,7 @@ O DEFEITO QUE ORIGINOU ISTO (nao regredir)
 Sem dependencia externa (urllib da stdlib), como o resto dos scripts.
 """
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -148,6 +149,35 @@ def storage_list(base: str, headers: dict, bucket: str, com_metadata: bool = Fal
     raise RestError(f"storage/list: mais de {MAX_PAGES} paginas — offset ignorado?")
 
 
+# Resposta real para objeto inexistente (HTTP 400): {"statusCode":"404","error":"not_found",
+# "message":"Object not found","code":"NoSuchKey"}. Bucket errado e rota errada tambem dizem 404,
+# entao so a mencao ao OBJETO vale.
+_STORAGE_MISSING_MARKERS = ('"NoSuchKey"', '"Object not found"')
+
+
+def storage_download(base: str, headers: dict, bucket: str, key: str) -> tuple:
+    """Baixa um objeto. Devolve `(estado, bytes_ou_None, detalhe)` — NUNCA levanta.
+
+    Estados: `"ok"` · `"ausente"` (o objeto nao existe) · `"erro"` (nao da para saber). Quem
+    decide algo destrutivo ou aditivo precisa separar os dois ultimos.
+    """
+    url = f"{base}/storage/v1/object/{bucket}/{urllib.parse.quote(key, safe='')}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers),
+                                    timeout=60) as r:
+            return "ok", r.read(), ""
+    except urllib.error.HTTPError as e:
+        try:
+            corpo = e.read().decode(errors="replace")
+        except (OSError, http.client.HTTPException):
+            corpo = ""
+        if any(m in corpo for m in _STORAGE_MISSING_MARKERS):
+            return "ausente", None, ""
+        return "erro", None, f"HTTP {e.code} {corpo[:150]}"
+    except (*NETWORK_ERRORS, http.client.HTTPException) as e:
+        return "erro", None, f"falha de rede ({e})"
+
+
 def storage_upload(base: str, headers: dict, bucket: str, key: str, data: bytes,
                    content_type: str = "application/octet-stream",
                    upsert: bool = False) -> tuple:
@@ -158,7 +188,7 @@ def storage_upload(base: str, headers: dict, bucket: str, key: str, data: bytes,
     `upsert=False` e o DEFAULT deliberado, e o unico modo usado pela varredura historica: subir
     com `x-upsert: true` SOBRESCREVERIA o objeto que ja esta no bucket — exatamente o que os
     invariantes de uma passada aditiva proibem. `SupabaseControl.upload_attachment` do reader
-    hardcoda `true` (ele QUER sobrescrever, pois reprocessa o mesmo anexo), por isso nao serve
+    tambem nunca sobrescreve, mas troca o NOME quando ele esta ocupado, por isso nao serve
     aqui. O 409 volta como estado proprio porque "o objeto ja estava la" e sucesso do ponto de
     vista de quem so quer garantir que o arquivo exista.
 

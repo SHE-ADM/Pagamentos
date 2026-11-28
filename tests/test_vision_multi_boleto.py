@@ -187,8 +187,8 @@ class CaminhoTextoTest(unittest.TestCase):
     O caminho de texto não consegue gravar N contas — `extract_linha_digitavel(raw)` e os
     `apply_*` são do documento INTEIRO e dariam a todos o barcode do PRIMEIRO, fazendo os
     demais colidirem na dedup e sumirem. Então N pagáveis viram FALHA EXPLÍCITA. O que não
-    pode acontecer é o desfecho anterior: `AttributeError` → fallback regex → UMA conta de
-    qualidade regex marcada como `pdf_text` (= sucesso), com os outros perdidos calados.
+    pode acontecer é UMA conta marcada como `pdf_text` (= sucesso), com os outros pagáveis
+    perdidos calados.
     """
 
     def _com_resposta(self, texto, stop_reason="end_turn"):
@@ -261,11 +261,11 @@ class CaminhoTextoTest(unittest.TestCase):
         self.assertEqual([r["extraction_source"] for r in recs], ["pdf_vision"] * 2)
         self.assertEqual([r["amount"] for r in recs], [16616.00, 2431.55])
 
-    def test_resposta_ilegivel_no_texto_MANTEM_o_fallback_regex(self):
-        """Não regredir: falha de DOCUMENTO continua caindo no regex, como antes."""
+    def test_resposta_ilegivel_no_texto_vira_falha_e_NAO_conta_deduzida(self):
+        """Não regredir: não há contingência por regex — a leitura que falha é falha."""
         recs = self._com_resposta("desculpe, não consegui ler")
-        self.assertEqual(recs[0]["extraction_source"], "pdf_text")
-        self.assertIn("regex", recs[0]["processing_notes"])
+        self.assertEqual(recs[0]["extraction_source"], "falha")
+        self.assertIsNone(recs[0]["amount"])
 
 
 class RespostaSemBlocoDeTextoTest(unittest.TestCase):

@@ -249,16 +249,17 @@ de `dam / duam`.
 
 🔴 **`dar` é auto-classificado APENAS por rótulo explícito ou FRASE.** Ele é prefixo de `darf`
 **e** verbo comum do português ("dar baixa", "padaria", "guardar"): a forma pura nunca entra nos
-classificadores difusos — `KEYWORDS` casa por SUBSTRING e `_SUBJECT_TAX_DOC_KEYWORDS`/
-`_BODY_DOC_KEYWORDS` casam por palavra inteira, o que **não basta** para um verbo. As frases
-aceitas são `dar modelo 1`, `dar-1`, `dar/aut`, `dar avulso` e o próprio `dare` (inequívoco).
+classificadores difusos — `_SUBJECT_TAX_DOC_KEYWORDS`/`_BODY_DOC_KEYWORDS` casam por palavra
+inteira, o que **não basta** para um verbo. As frases aceitas são `dar modelo 1`, `dar-1`,
+`dar/aut`, `dar avulso` e o próprio `dare` (inequívoco). (O classificador por substring do
+`extract_pdf` saiu em 27/11/2026, junto com a contingência por regex.)
 
 🔴 **`documento de arrecadacao estadual` NÃO é gatilho de `dar / dare`** — e isso tem prova no
 acervo: essa frase é o nome por EXTENSO do **DAE** em Pernambuco (conta 1103, `DAE JUCEPE /
 Documento de Arrecadação Estadual`) e no Ceará (conta 821, `DAE - Documento de Arrecadação
-Estadual`). Como o bucket `DAR / DARE` vem ANTES do `DAE` em `KEYWORDS`, incluí-la faria **todo
-DAE** ser gravado como DAR, sem erro nenhum. O nome oficial do DARE ("de **RECEITAS** estaduais")
-é uma string disjunta e pode ficar. Travado por teste em `tests/test_doc_type_dar.py`.
+Estadual`). Incluí-la faria **todo DAE** ser gravado como DAR, sem erro nenhum. O nome oficial do
+DARE ("de **RECEITAS** estaduais") é uma string disjunta e pode ficar. Travado no assunto e no
+corpo por `tests/test_doc_type_dar.py`.
 **`cheque`** (migration 086) = o cheque como DOCUMENTO da conta, distinto do `payment_method`
 `cheque` (forma de pagamento). Tipo **SELECIONÁVEL** no cadastro manual (`ContaForm`) e no filtro
 de `/consulta` (ambos derivam do enum `DOCUMENT_TYPES`); a extração só o emite pelo rótulo
@@ -463,7 +464,7 @@ LTDA** (CNPJ 45.175.261/0001-80, o Beneficiário) sendo o correto **INORGAN INDU
   rótulo "Beneficiário Final" no TEXTO do PDF (nome + CNPJ, na mesma linha OU nas 1-2 seguintes) e
   `apply_beneficiario_final(rec, raw)` **sobrescreve** `supplier_name`/`supplier_cnpj` (e zera
   `supplier_cpf`), aplicado no fim de `build_record` do caminho **pdf_text** (após o barcode, antes do
-  `return`). Vale para os dois sub-caminhos (LLM e regex fallback). **Vision (`pdf_vision`/
+  `return`). (Até 27/11/2026 valia também para o fallback por regex, hoje removido.) **Vision (`pdf_vision`/
   `image_vision`) NÃO tem o texto do PDF** (o `raw` é a resposta JSON) → depende do prompt.
 - **EXIGE o CNPJ do beneficiário final (não regredir — o cerne da robustez):** "Beneficiário Final"
   também aparece como **RÓTULO DE COLUNA** no cabeçalho de MUITOS boletos (ex.: "Ag./Cód. Beneficiário
@@ -961,7 +962,8 @@ regredir).** A primeira versão pôs a trava em `read_emails._reject_glued_arrec
 o code review seguinte mostrou que **o caminho de PDF tinha o MESMO defeito, em forma pior**:
 o fallback de `extract_barcode` casa `[\d\s\.]{47,60}` **sem nenhuma âncora de rótulo**
 (no corpo, ao menos, exige-se o rótulo antes). A guarda duplicada foi removida e a regra
-passou para `extract_pdf`, cobrindo os dois caminhos:
+passou para `extract_pdf`, cobrindo os dois caminhos (o `extract_barcode` frouxo foi removido
+em 27/11/2026 junto com a contingência por regex, seu único consumidor):
 
 - **`normalize_barcode`** rejeita 48 dígitos que não comecem por **`8`** (identificador de
   produto da arrecadação FEBRABAN). Verificado: **35/35** dos barcodes de 48 dígitos
@@ -1003,7 +1005,7 @@ vivia dentro do `extract_pdf`, então o caminho do CORPO importava pandas + pdfp
 o import lazy com fallback em 4 helpers do `read_emails`. Movidas para
 `skills/pdf-contas-pagar/scripts/febraban.py` (só stdlib, **~8 ms**): `normalize_barcode`,
 `normalize_barcode_allow_misread`, `barcode_dv_refuted`, `is_boleto_barcode`,
-`extract_barcode`, `extract_linha_digitavel`, `amount_from_barcode`, `due_date_from_barcode`,
+`extract_linha_digitavel`, `amount_from_barcode`, `due_date_from_barcode`,
 `authoritative_barcode_due_date` (+ helpers de data e as constantes de fator). O
 **`extract_pdf` reexporta tudo**, então todo call site e teste que usava `extract_pdf.<nome>`
 segue valendo — e o re-export ainda serve de guarda: renomear algo lá quebra o import,
@@ -1041,6 +1043,102 @@ distintos foram reprocessados com o código de HEAD e com o novo. Corpos: muda s
 mudam, **todos** de nome-lixo para vazio (`referente ao pedido`, `REF. PEÇAS PARA HR`…) —
 ou seja, a guarda só deixa de criar cadastro-lixo. Testes:
 `tests/test_body_platform_invoice.py`.
+
+**CONTINGÊNCIA POR REGEX REMOVIDA E JSON MALFORMADO — 26–27/11/2026 (conta 2678, não regredir).**
+O modelo devolveu JSON inválido (`"...".replace(" ","")` no barcode), a leitura caiu no regex e
+gravou **R$ 1,00** (o "001" de "001-9") num boleto de **R$ 716,14**.
+
+- **Decisão:** a contingência por regex foi **removida**. Medição no banco: 1 conta em 1.365 de
+  texto veio dela, a própria 2678. As tentativas de endurecê-la (código de barras, total rotulado
+  com vetos) reduziam o erro, mas vencimento, fornecedor e CNPJ continuavam sendo palpite.
+- **Fluxo:** `_build_records_text` devolve `_failure_record`; o tier 2 manda o PDF ao Vision; sem
+  sucesso, `extracao_falhou` visível e reprocessável. O corpo do e-mail segue como fallback normal.
+- **Código do texto no registro do Vision:** `_adopt_text_barcode` (DV não refutado **e** valor
+  igual; só com 1 registro). `_undo_discarded_barcode_due_date` impede que o fator de um código
+  descartado sobreviva como "data lida no documento", e `_clear_presumed_due_date` faz o mesmo com
+  a data presumida no boleto bancário (a arrecadação fica fora: não tem fator).
+- **Datas e credor no registro do Vision (28/11/2026):** a primeira versão sobrepunha o
+  "Vencimento" impresso também em guia (com o código refutado, a guia com data-limite 12/11 era
+  gravada em 09/11, o vencimento do tributo) e não aplicava o Beneficiário Final. Regra atual em
+  `_apply_text_due_to_vision`: o rótulo não entra com datas diferentes sob "Vencimento" (medido: 8
+  de 47 boletos reais com data rotulada têm mais de uma) nem quando é anterior ao fator que o
+  Vision leu; em guia de tributo só sem data lida; a data-limite do modelo exige contraprova; a
+  troca pela data impressa gera nota, porque o rótulo também casa frase de instrução.
+- **Beneficiário Final de campo vazio:** quando "Pagador"/"Sacado" aparece entre o rótulo e o CNPJ,
+  o CNPJ é do pagador e o override não atua (vale nos dois caminhos). Medido em 249 PDFs reais:
+  17 com Beneficiário Final e CNPJ, nenhum mudou.
+- **Releitura:** `_request_json` repete a chamada só em `JSONDecodeError`; truncagem e erro de API
+  sobem.
+- **`.docx`:** com pagável no texto, a imagem embutida não é lida (falha ou falta de valor ficam
+  visíveis). Os dois usos da imagem tentados em 26–27/11 geravam conta de documento alheio ou
+  perdiam o 2º pagável e foram removidos.
+- **Data presumida × fator (texto):** o código recuperado depois do builder encontrava "hoje" no
+  registro e o tratava como data lida, vencendo o fator de um boleto atrasado; a presumida agora sai
+  antes (`_clear_presumed_due_date`) e volta, marcada, se nada a substituir.
+- **Arrecadação depois de número longo (corrigida em 28/11/2026):** o casamento de
+  `_ARRECADACAO_LINE_RE` começava no número anterior e consumia a linha real. Há uma última passada
+  sobreposta (`_ARRECADACAO_OVERLAP_RE`) que só aceita a linha com os **quatro DVs de bloco e o DV
+  geral** (`febraban.arrecadacao_line_is_consistent`) — sem essa exigência, tabela numérica virava
+  pagável. Medido em 249 PDFs reais do cache: as 10 linhas achadas pela 1ª passada conferem nos
+  cinco DVs, e a 2ª não mudou nenhum resultado.
+- **Linha digitável quebrada:** entre os blocos de 14 dígitos próximos (`_BROKEN_LINE_GAP`), vence o
+  que fecha o DV e tem valor plausível (`_best_broken_line`). Medido no bucket em 26/11: 0 diferença
+  na linha digitável extraída.
+- **Reprocessadores** (`scripts/error_log_guard.py`, regra completa na skill `scripts-manutencao`):
+  saem só os erros que a execução resolveu. "Relido" é conteúdo igual à cópia do Storage, lida
+  **antes** do reprocesso (retrato da leitura anterior). Erros do e-mail e `erro_api`
+  exigem todos os anexos relidos e o e-mail resolvido; a limpeza própria do `process_message` fica
+  suspensa enquanto o script decide.
+- **Anexo nunca sobrescreve o bucket (28/11/2026):** o nome vem do remetente, assunto, data e do
+  que há no disco local; numa máquina sem o cache, dois documentos ganhavam o mesmo nome e o
+  `x-upsert` fazia a conta antiga exibir o anexo do outro. Agora o envio é recusado para chave
+  existente; conteúdo igual mantém o nome, e conteúdo diferente (ou não conferido) gera uma cópia
+  com 12 caracteres do SHA-256 no nome. `upload_attachment` **devolve o caminho publicado**, e
+  `_publish_attachments` publica **todos** os anexos antes de extrair, atualizando `saved_pdfs` e
+  `attachment_names` — assim nenhuma exceção posterior grava nome não conferido. Anexo que não pode
+  ser lido ou copiado sai das listas e vira erro dele. Falha total do Storage: o anexo fica com o
+  nome com hash, ausente do bucket, sem apontar para outro documento. Testes:
+  `tests/test_attachment_no_overwrite.py`.
+- **Guia sem data lida (decisão do Ricardo, 28/11/2026):** no registro do Vision, a data impressa
+  na guia segue valendo mesmo já passada, com a nota em "Observações".
+- **Anexo não publicado não é listado (28/11/2026):** a conversa da cobrança própria é ignorada
+  antes do upload, mas gravava os nomes em `attachment_names`, e `/emails` oferecia um botão para um
+  objeto inexistente (que, com nome repetido, poderia ser o de outro documento). O campo fica NULL e
+  os nomes vão para `notes` ("Anexos não publicados"). Histórico medido antes de corrigir: 33
+  e-mails, 36 nomes, todos ausentes do bucket (migration 155). Testes:
+  `tests/test_own_collection_thread.py`.
+- **Aviso da janela de leitura (28/11/2026):** a margem de um dia sobre a última leitura recuava o
+  `SINCE` toda madrugada, até o primeiro e-mail do dia, e saía como WARNING de atraso. Hoje sai como
+  INFO; o WARNING exige item anterior à janela pedida. A janela buscada não mudou. ⚠️ Um dia inteiro
+  sem e-mail ainda gera o WARNING. Testes: `tests/test_poison_email_isolation.py`.
+
+Testes: `tests/test_text_reading_failure.py`, `tests/test_reprocess_conferencia.py` e
+`tests/test_retry_error_log.py`.
+
+**FECHAMENTO DOS ACHADOS DE 28/11/2026 (não regredir).**
+
+- **Objeto reaproveitado:** conteúdo idêntico já no bucket mantém a data antiga, e a carência de
+  24 h da purga deixa de protegê-lo. Duas travas: o leitor reenvia (sem upsert) quando a conta é
+  vinculada (`_ensure_reused_object`), e a purga reconfere referências, erros e e-mails
+  `pendente`/`falha` antes e **depois** de cada DELETE, devolvendo ao bucket o que ganhou
+  referência no meio.
+- **Falha depois do DELETE:** **qualquer** exceção na 2ª conferência restaura o lote. Capturar só
+  `RestError` não bastava: resposta truncada (`IncompleteRead`, JSON cortado) sobe sem conversão de
+  `rest_get`, e o lote ficava apagado (reproduzido no 3º passe do review; não ocorreu em uso).
+- **Corpo da recusa ilegível:** a leitura passa por `_http_error_detail`; conexão cortada ali não
+  escapa do envio.
+- **Storage "ausente" × "erro"** (`supabase_rest.storage_download`): objeto inexistente responde
+  HTTP 400 com `NoSuchKey`/`Object not found` (medido). Bucket errado e rota errada também dizem
+  404, por isso só a menção ao **objeto** conta como ausência.
+- **`retry_extraction`** só extrai o conjunto **completo** registrado em `email_control` e pula o
+  e-mail inteiro se um arquivo local diverge do Storage: o sufixo `#N` é posicional, e conjunto
+  parcial ou arquivo trocado gravaria sobre a conta de outro documento.
+- **`/emails`** separa `attachment_names` por barra vertical (`lib/attachmentNames.ts`).
+- **Varredura histórica:** objeto só é reaproveitado com os **mesmos bytes**; tamanho igual não basta.
+
+Testes: `tests/test_attachment_no_overwrite.py`, `tests/test_purge_recent_objects.py`,
+`tests/test_storage_download_and_arrecadacao.py`, `tests/test_retry_error_log.py`,
+`tests/test_varredura_historica.py` e `attachmentNames.test.ts`.
 
 **BOLETO EFÍ POR LINK — handler implementado em 2026-09-25 (contas 766 e 1685, não regredir).**
 A oportunidade registrada em 2026-07-28 virou defeito recorrente: a mesma cobrança da AGENCIA K1

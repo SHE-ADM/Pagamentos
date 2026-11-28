@@ -56,7 +56,7 @@ class _Ctrl:
         return True
 
     def upload_attachment(self, path):
-        return True
+        return path
 
     def company_cnpj(self):
         return "47273917000123"

@@ -237,7 +237,7 @@ class _Ctrl:
 
     def upload_attachment(self, pdf_path):
         self.uploads.append(Path(pdf_path).name)
-        return True
+        return pdf_path
 
     def register_attachment(self, account_id, file_name, size_bytes=0, uploaded_by=None):
         self.anexos.append((account_id, file_name))
@@ -299,7 +299,8 @@ def _processa(ctrl=None, corpo=BODY, sender=SENDER, nfse_ok=True, danfe_ok=True,
             name = Path(path).name
             if name.startswith("alura_nfse_"):
                 return NFSE_TEXT
-            return text_by_name.get(name, "")
+            # A copia publicada com outro nome (`_h1`) tem o mesmo conteudo do original.
+            return text_by_name.get(name.replace("_h1", ""), "")
 
         fetched = []
 
@@ -353,6 +354,20 @@ class DoisEmailsTest(unittest.TestCase):
         self.assertEqual(ctrl.anexos, [(5001, "ricardo_ENC_Fatura_Alura_20261123_link.pdf"),
                                        (5002, "alura_nfse_991049.pdf")])
         self.assertEqual(ctrl.uploads, ["ricardo_ENC_Fatura_Alura_20261123_link.pdf", "alura_nfse_991049.pdf"])
+
+    def test_nome_publicado_diferente_vale_na_conta_no_anexo_e_no_email(self):
+        class _Renomeia(_Ctrl):
+            def upload_attachment(self, pdf_path):
+                super().upload_attachment(pdf_path)
+                novo = pdf_path.with_name(f"{pdf_path.stem}_h1{pdf_path.suffix}")
+                novo.write_bytes(pdf_path.read_bytes())
+                return novo
+
+        rec, ctrl, _ = _processa(ctrl=_Renomeia())
+        nomes = ["ricardo_ENC_Fatura_Alura_20261123_link_h1.pdf", "alura_nfse_991049_h1.pdf"]
+        self.assertEqual([c["source_file"] for c in ctrl.contas], nomes)
+        self.assertEqual([nome for _, nome in ctrl.anexos], nomes)
+        self.assertEqual(rec["attachment_names"], nomes[0])
 
     def test_email_repetido_nao_gera_contas_novas_e_vira_duplicidade(self):
         # O 2o envio (Message-ID diferente) acha as duas notas ja registradas.
