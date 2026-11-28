@@ -3,7 +3,7 @@
 O `CLAUDE.md` deixou de carregar tudo e passou a apontar para `docs/`, para as skills de
 `.claude/skills/` e para o `progress.md` (enxugamentos de 2026-08-04 e 2026-08-18).
 
-Tres coisas quebram em silencio quando isso acontece, e cada uma tem sua guarda aqui:
+Quatro coisas quebram em silencio quando isso acontece, e cada uma tem sua guarda aqui:
 
 1. PONTEIRO QUEBRADO e pior que texto ausente: quem le o `CLAUDE.md` acredita que a regra esta
    documentada, segue o link e nao encontra nada — e a regra some sem ninguem perceber. Renomear
@@ -13,6 +13,7 @@ Tres coisas quebram em silencio quando isso acontece, e cada uma tem sua guarda 
 3. CONTADOR MOVEL: numero que um comando responde melhor (proxima migration, total da suite,
    entradas do manifesto) envelhece em dias e passa a informar errado. Ja aconteceu: o manifesto
    aparecia como "28 para 31" em dois lugares e "31 para 32" num terceiro, com o valor real 32.
+4. ESTADO DO GIT no progress.md: fica falso no merge do proprio commit que o escreveu.
 """
 
 import re
@@ -221,6 +222,61 @@ class TetoDeLinhasTest(unittest.TestCase):
             [],
             f"secao(oes) acima de {TETO_POR_SECAO} linhas — extraia para skill/docs:\n  "
             + "\n  ".join(estouradas),
+        )
+
+
+# --- Estado do git no progress.md ------------------------------------------------------------
+# O progress.md e' atualizado ANTES do commit e viaja com ele: uma frase sobre commit, PR ou merge
+# nasce certa e fica falsa no instante do merge. Aconteceu em varias entregas seguidas, e cada uma
+# pedia um commit a mais so para corrigir o texto. Escreve-se o que valera no `main`.
+ESTADO_GIT_PROIBIDO = [
+    r"\b(?:commit|push|PR|merge)\b[^|·\n]{0,30}\bpendentes?\b",
+    r"\bpendentes?\b[^|·\n]{0,15}\b(?:commit|merge)\b",
+    r"\b(?:aguardando|falta)\s+(?:o\s+)?(?:commit|push|PR|merge)\b",
+    r"\b(?:com|ap[óo]s|depois\s+do)\s+o?\s*merge\b",
+    r"\b(?:via|no\s+CI\s+do)\s+PR\b",
+    r"\bn[ãa]o\s+commitad[oa]s?\b",
+    r"\b[àa]\s+frente\s+do\s+reposit[óo]rio\b",
+]
+
+
+def _estado_git(texto: str) -> list[str]:
+    return [
+        f"linha {texto.count(chr(10), 0, m.start()) + 1}: {m.group(0)!r}"
+        for padrao in ESTADO_GIT_PROIBIDO
+        for m in re.finditer(padrao, texto, re.IGNORECASE)
+    ]
+
+
+class EstadoDoGitTest(unittest.TestCase):
+    def test_sanidade_dos_padroes(self):
+        """Um exemplo REAL por padrao (`strict=True`: padrao novo sem exemplo reprova)."""
+        exemplos = [
+            "⏳ **commit/PR pendente** (código já aplicado)",
+            "pendente o commit desta onda",
+            "chat de IA aguardando PR",
+            "⏳ vai ao ar com o merge (Vercel)",
+            "execução a conferir no CI do PR",
+            "as correções seguem não commitadas",
+            "produção à frente do repositório remoto",
+        ]
+        for padrao, exemplo in zip(ESTADO_GIT_PROIBIDO, exemplos, strict=True):
+            self.assertIsNotNone(re.search(padrao, exemplo, re.IGNORECASE), padrao)
+
+    def test_fato_historico_nao_e_acusado(self):
+        legitimo = (
+            "✅ no `main` (PR #274) · ⏳ falta a próxima fatura para exercitar\n"
+            "**Decisões pendentes:** três testes · PR #270 mesclado · rollout pendente"
+        )
+        self.assertEqual(_estado_git(legitimo), [])
+
+    def test_progress_md_nao_registra_estado_do_git(self):
+        achados = _estado_git((RAIZ / "progress.md").read_text(encoding="utf-8"))
+        self.assertEqual(
+            achados,
+            [],
+            "estado do git no progress.md (escreva o que valerá no `main`; commit/PR/CI se derivam "
+            "com `git` e `gh`):\n  " + "\n  ".join(achados),
         )
 
 
