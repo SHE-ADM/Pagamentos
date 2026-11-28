@@ -398,6 +398,9 @@ conclui. É ela que o mantém em `/erros` e DENTRO da janela: a tarefa pede `--d
 `_search_since` amplia até a pendência mais antiga ainda não registrada (e até a última leitura,
 se a máquina ficou parada), com piso de `MAX_LOOKBACK_DAYS` (15). Pendência mais antiga que o piso
 é **descartada**, não limitada a ele — senão uma linha órfã prenderia a janela larga para sempre.
+**Nível do log:** recuar só a margem de um dia (rotina até o primeiro e-mail do dia) sai como INFO
+"Janela estendida"; o WARNING "Janela AMPLIADA" exige item anterior à janela pedida. ⚠️ Um dia
+inteiro sem e-mail na caixa ainda gera o WARNING.
 ⚠️ Além do piso, só à mão: `read_emails.py --days N`. **Vale também para a última leitura:** com 15
 dias ou mais sem nenhum e-mail registrado a marca-d'água é descartada, a janela volta ao `--days`
 pedido e **nada no log avisa** (medido: 14 dias cobre tudo, 15 volta a "ontem"). Depois de uma
@@ -468,6 +471,45 @@ necessárias: `VISION_MAX_TOKENS` (8000), `_response_text` recusa `stop_reason='
 daria a todos o barcode do primeiro; ali o array vira `_failure_record`, que cai no fallback
 tier-2 (Vision) — o caminho que aceita array.
 
+🔴 **JSON malformado do modelo é relido uma vez** (`_request_json`, fonte única do texto e do
+Vision): o modelo às vezes emite `"...".replace(" ","")` no barcode (conta 2678). Truncagem e erro
+de API não são relidos.
+
+🔴 **NÃO HÁ CONTINGÊNCIA POR REGEX — não reintroduzir** (removida em 27/11/2026). Leitura de texto
+que falha vira `_failure_record`; no PDF o tier 2 manda o arquivo ao Vision (aceita N pagáveis) e,
+falhando também, sai `extracao_falhou` em `/erros`, reprocessável. Valor, vencimento, fornecedor e
+CNPJ deduzidos do texto viravam conta "bem-sucedida" e errada: a via gravou **1 conta em 1.365** de
+texto, justamente com R$ 1,00 no lugar de R$ 716,14.
+
+🔴 **No `.docx` com pagável no texto, a imagem embutida NÃO é lida** — nem quando a leitura falha,
+nem quando falta o valor. A figura de um Word pode ser outro documento, e as tentativas de
+confirmar a identidade gravavam conta errada ou perdiam o 2º pagável. Falha ⇒ `extracao_falhou`;
+sem valor ⇒ `sem_valor`, ambos visíveis.
+
+🔴 **Registro único do Vision recebe o código IMPRESSO no texto** (`_adopt_text_barcode`, PDF) só
+com DV não refutado **e** valor igual ao lido; divergência vai para a observação e nada muda. Código
+próprio, não refutado e **diferente** também é mantido (pode ser outro boleto). Antes de assumir o
+código, desfaz o vencimento que um código **descartado** tinha imposto e, no boleto bancário, a data
+**presumida** — a mesma limpeza vale no caminho de texto quando o código é recuperado depois.
+
+🔴 **Datas impressas nesse registro** (`_apply_text_due_to_vision`, só com o código igual ao do
+texto): no boleto e na concessionária (segmentos 2–4) vale o "Vencimento" impresso, **salvo** datas
+diferentes sob o rótulo ou data anterior ao fator confirmado pelo Vision. Em **guia de tributo** o
+rótulo só entra sem data lida; a data-limite do texto vence a do modelo, que **só entra com
+contraprova** (vencimento lido ou impresso). **Toda troca pela data impressa vira nota.** O
+**Beneficiário Final** também se aplica ao registro único do tier 2.
+
+Na linha digitável quebrada vence o bloco de 14 dígitos cujo DV fecha (`_best_broken_line`).
+Na arrecadação, a passada sobreposta (linha depois de número longo) só aceita com os **cinco DVs**
+(`arrecadacao_line_is_consistent`) — afrouxar cria pagável falso em tabela.
+
+🔴 **O anexo NUNCA sobrescreve o bucket** (`upload_attachment`, sem upsert). Nome ocupado por
+outro conteúdo ⇒ nome com hash, **devolvido** pela função: todo call site usa o retorno
+(`path = ctrl.upload_attachment(path)`; dublê de teste devolve caminho). `_publish_attachments`
+roda antes de qualquer extração: nenhum nome em `saved_pdfs`/`attachment_names` aponta para objeto
+de outro documento (com o Storage fora, o nome com hash fica sem publicação). Objeto idêntico
+**reaproveitado** é reenviado sem upsert quando a conta é vinculada (a purga pode tê-lo apagado).
+
 ## Status final do e-mail (`status_for_result`)
 
 🔴 **CONTA GRAVADA ⇒ STATUS QUE DECLARA CONTA.** Prioridade: conta do PDF (`extraído`) → **conta
@@ -504,6 +546,8 @@ histórico de honorários), senão sk 1 com nota. **Dead-man switch:** sem conta
 
 🔴 **Conversa da NOSSA cobrança não vira conta** (`own_collection_ignore_reason`). Cliente é ignorado
 em `run_reader`, sem download; resposta interna só segue se citar honorários, também no texto do anexo.
+Ignorada em `process_message`, o anexo **não é publicado**: `attachment_names` fica NULL e os nomes vão
+para `notes` ("Anexos não publicados").
 As contas 161, 166 e 182 são honorários confirmados, mas seus e-mails não citam a palavra: um reprocesso
 os ignoraria (as contas ficam). O título `COBRANÇA LEBIANCO|OTIMOTEX TECIDO` exige prefixo de resposta,
 porque fornecedor pode cobrar com "COBRANÇA OTIMOTEX". Empresa nova em `EMP_NO` entra em

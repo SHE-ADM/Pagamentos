@@ -41,6 +41,30 @@ mesma coisa que a execução, está avisado abaixo.
 | CT-e sem rota/peso/frete (conteúdo do transporte, Onda 5) | `backfill_cte_content.py` |
 | Bucket acumulando objeto que nenhuma linha referencia | `purge_orphan_attachments.py` |
 
+🔴 **Reprocessar nunca apaga erro que não refez** (`reprocess_message.py` e
+`retry_extraction.py --from-errors`, regra comum em `scripts/error_log_guard.py`):
+
+- erro de **anexo** sai quando o anexo foi relido, o que se prova pelo **conteúdo igual à cópia do
+  Storage** — o nome não vale (um link que falha faz o seguinte herdar o `..._link.pdf`);
+- erro do **e-mail** (sem arquivo) e o `erro_api` saem só com **todos** os anexos relidos e o e-mail
+  resolvido (`reprocess_message`: status `extraído`/`recebido`/`duplicidade`/`ignorado`;
+  `retry`: um anexo respondeu pelo pagável, inclusive por duplicata);
+- nada sai com status `falha` ou se a gravação de um erro novo falhar.
+
+⚠️ Erro que sobra é esperado quando a releitura não se prova (portal que gera bytes diferentes a
+cada download, anexo sem cópia no Storage): o `reprocess_message` lista os ids preservados. No
+`retry`, e-mail com anexo vindo de **link** nunca perde o erro do e-mail nem o `erro_api` (link que
+falhou não consta em `attachment_names`).
+
+🔴 **`retry_extraction.py` (os dois modos) pula o e-mail inteiro** quando não há linha em
+`email_control`, quando falta no disco algum anexo registrado, ou quando um arquivo local difere do
+Storage ou não pode ser conferido — o sufixo `#N` é posicional. Caminho nesses casos:
+`reprocess_message.py`, que baixa de novo do IMAP. Objeto **ausente** do bucket não bloqueia.
+O `--dry-run` também consulta o Storage.
+
+`reprocess_message.py`: **exit 3** = conferir contas; **exit 1** = o `process_message` terminou sem
+status (exceção no log) e o `email_control` não foi alterado.
+
 **O detalhe de cada um vive na própria docstring do script** (`py -3 scripts/<nome>.py --help`, ou
 abra o arquivo) — elas são longas e mantidas junto do código, então não divergem. O que segue aqui
 é só o que **não** cabe numa docstring: ordem entre scripts e riscos de operação.
@@ -99,7 +123,12 @@ relatório prometeria apagar o que a execução preservaria.
 
 Preserva ainda: e-mail em `pendente`/`falha`, objeto citado em `email_processing_errors` e as três
 fontes de "referenciado" (`financial_account_attachment.storage_key`,
-`financial_account_control.source_file`, `fiscal_document.storage_key`).
+`financial_account_control.source_file`, `fiscal_document.storage_key`). Tudo isso é **reconferido
+antes e DEPOIS de cada lote apagado** (a inspeção leva minutos); o que ganhar referência durante o
+DELETE volta ao bucket a partir da cópia em memória, sem upsert. Objeto que não baixa é preservado.
+Qualquer falha na 2ª leitura (inclusive resposta truncada) ou DELETE sem resposta restauram o lote; o que não voltar fica em
+`logs/purge_restore_<data>_<hora>/` e o run sai com 1. Processo morto entre o DELETE e a 2ª leitura:
+resta o backup diário.
 
 🔴 **Objeto escrito há menos de 24 h nunca é apagado** (`MIN_AGE_HOURS`, pelo `updated_at` do
 Storage). O reader publica o anexo no Passo 1, **antes** de gravar a conta, e roda a cada 5 min em
@@ -123,6 +152,7 @@ com `--dry-run` antes.
 
 Estritamente **aditiva**: nunca grava conta, nunca marca `\Seen` (caixa em EXAMINE + `BODY.PEEK`),
 só preenche `body_full` quando NULO (filtro na URL, atômico) e nunca sobrescreve objeto do bucket.
+Nome ocupado só é reaproveitado com os **mesmos bytes** (baixa o objeto quando o tamanho bate).
 Os quatro invariantes estão travados por teste com mutante.
 
 ⚠️ **`data/pdfs_inbox` é território proibido para ele** — `retry_extraction.py` resolve PDFs **pelo
