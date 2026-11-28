@@ -16,7 +16,7 @@ A conta 2768 (vencida em 12/11, fornecedor sk 1) foi conferida pelo Ricardo como
 **O que foi ao ar:** leitura da recusa de envio não interrompe o anexo; objeto reaproveitado é
 recriado se faltar quando a conta é vinculada; linha de arrecadação depois de número longo é
 detectada, exigindo os cinco DVs. As correções da purga, dos reprocessadores e da varredura rodam
-só no DEV, e a de `/emails` vai ao ar com o merge. Detalhe:
+só no DEV, e a de `/emails` saiu pela Vercel no PR #274. Detalhe:
 [docs/review/2026-11-28-Features-max-2.md](../review/2026-11-28-Features-max-2.md).
 
 ## 2026-11-28 (2º) — Anexo não publicado e nível do aviso de janela (7ª cópia)
