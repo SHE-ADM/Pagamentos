@@ -38,7 +38,7 @@ class FakeControl:
         self.error_calls = []
 
     def upload_attachment(self, pdf_path):
-        return True
+        return pdf_path
 
     def company_cnpj(self):
         return None

@@ -155,6 +155,9 @@ class _Ctrl:
         self.errors.append(error_type)
         return True
 
+    def upload_attachment(self, pdf_path):
+        return pdf_path
+
     def __getattr__(self, name):  # demais métodos do pipeline: inertes
         return mock.MagicMock(return_value=None)
 

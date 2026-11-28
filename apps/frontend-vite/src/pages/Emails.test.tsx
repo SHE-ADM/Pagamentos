@@ -51,6 +51,20 @@ describe('Emails', () => {
     expect(await screen.findByText('financeiro@otimotex.com.br')).toBeInTheDocument();
   });
 
+  it('cada anexo do e-mail ganha o seu próprio botão', async () => {
+    const user = userEvent.setup();
+    getEmailControl.mockResolvedValue([{
+      ...falhaRow, status: 'extraído', has_attachment: true,
+      attachment_names: 'boleto.pdf | nota.pdf',
+    }]);
+    render(<Emails />);
+
+    await user.click(await screen.findByText('Boleto perdido'));
+
+    expect(screen.getByRole('button', { name: 'boleto.pdf' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'nota.pdf' })).toBeInTheDocument();
+  });
+
   it('o ícone de limpar aparece com texto e zera a busca', async () => {
     const user = userEvent.setup();
     render(<Emails />);

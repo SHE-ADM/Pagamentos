@@ -7,7 +7,6 @@ Duas tabelas separadas no Supabase:
 from __future__ import annotations
 import logging, os, traceback
 from datetime import date
-from decimal import Decimal
 from typing import Literal
 import httpx
 logger = logging.getLogger(__name__)

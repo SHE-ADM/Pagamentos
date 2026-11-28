@@ -79,7 +79,7 @@ class FakeControl:
 
     def upload_attachment(self, pdf_path):
         self.order.append("upload")
-        return True
+        return pdf_path
 
     def register_attachment(self, account_id, file_name, size_bytes=0, uploaded_by=None):
         return True

@@ -4,7 +4,7 @@ Projeto: pagamentos | Skill: pdf-contas-pagar | v1.0.0
 """
 
 import os, re, sys, json, argparse, logging, unicodedata, tempfile
-from datetime import datetime, timezone, date, timedelta
+from datetime import datetime, timezone, date
 from itertools import pairwise
 from pathlib import Path
 
@@ -82,7 +82,7 @@ def _sniff_image_media_type(data: bytes) -> str | None:
 
 
 # 🔴 FONTE UNICA das fontes cuja resposta e JSON (o modelo LEU o documento e devolveu campos),
-# em oposicao as de TEXTO cru, que ainda passam por Claude/regex em `_build_records_text`.
+# em oposicao as de TEXTO cru, que ainda passam pelo Claude em `_build_records_text`.
 #
 # O motivo de existir: `build_records` roteava por `source in ("pdf_vision", "image_vision")`.
 # Ao acrescentar `docx_vision`, esquecer aquela tupla mandaria uma resposta JSON para o parser de
@@ -113,6 +113,9 @@ CLAUDE_API_TIMEOUT_SECONDS = int(os.getenv("CLAUDE_API_TIMEOUT", "90"))
 # ~330 tokens por boleto, 1200 tokens consumidos antes do 3o boleto fechar.
 VISION_MAX_TOKENS = int(os.getenv("VISION_MAX_TOKENS", "8000"))
 
+# Tentativas totais da leitura por texto quando o JSON do modelo vem malformado.
+JSON_PARSE_ATTEMPTS = 2
+
 
 class VisionTruncatedError(Exception):
     """Resposta do modelo cortada pelo teto de tokens (stop_reason='max_tokens').
@@ -134,8 +137,8 @@ VALUE_FIELDS_ZERO = [
 
 # Erros de nivel de API (credito esgotado, auth invalida, rate-limit, servidor,
 # chave ausente) NAO sao falhas de um documento especifico: a API inteira esta
-# indisponivel. Nesses casos o fallback regex grava dados incorretos (fornecedor
-# vazio, valor errado) como se fosse sucesso. Sinalizamos esse erro a parte para
+# indisponivel. Isso nao e falha do documento: tratar como tal o daria por perdido
+# em vez de adiado. Sinalizamos esse erro a parte para
 # o pipeline parar com seguranca (read_emails) em vez de poluir o banco.
 class ApiUnavailableError(Exception):
     """API Anthropic indisponivel (credito/auth/rate-limit/servidor/sem chave)."""
@@ -216,7 +219,7 @@ def _api_error_record(pdf_path, message: str) -> dict:
     """Registro de falha de API — extraction_source='erro_api'.
 
     Esse marcador sinaliza ao read_emails para registrar um erro do tipo
-    'erro_api' e NAO gravar conta a pagar (nem cair no fallback regex).
+    'erro_api' e NAO gravar conta a pagar.
     """
     base = ["source_file", "document_type", "extraction_source",
             "status", "processing_notes", "extracted_at"]
@@ -436,54 +439,6 @@ _DAR_DARE = "DAR / DARE"
 _HONORARIOS = "honorários"
 _CONTAINER = "container"
 
-KEYWORDS = {
-    # CT-e antes de NF-e: ambos tem "chave de acesso", mas CT-e e mais especifico.
-    "CT-e":       ["dacte","conhecimento de transporte","ct-e","cte-os","modal rodoviario"],
-    # NF-e e NFS-e antes dos tributos: NFS-e inclui o termo "iss" como imposto associado.
-    "NF-e":       ["danfe","nota fiscal eletrônica","nf-e","chave de acesso","emitente"],
-    "NFSE":       ["nota fiscal de serviços","nfs-e","prestador","tomador"],
-    # Tributos especificos — verificados antes do fallback generico 'TRIBUTO'.
-    "DARF":       ["darf"],
-    "GPS":        ["gps","guia da previdencia social","guia previdencia social"],
-    "DAS":        ["das simples","das-simples","documento de arrecadacao do simples",
-                   "simples nacional","simei"],
-    "GRU":        ["gru","guia de recolhimento da uniao"],
-    # DAR / DARE — Documento de Arrecadacao ESTADUAL, os dois acronimos no mesmo tipo.
-    # 🔴 Vem ANTES de "DAE": ate a consolidacao (migration 133) os termos "dare" e
-    # "documento de arrecadacao de receitas estaduais" moravam no bucket DAE (eSocial,
-    # que e' FEDERAL) e toda DARE lida por este caminho saia rotulada como DAE.
-    # 🔴 SO FRASES para o acronimo "dar", NUNCA a forma pura: classify_document casa por
-    # SUBSTRING (`any(k in t for k in keys)`), entao "dar" pegaria "pa-dar-ia",
-    # "guar-dar", "dar-a". "dare" e' inequivoco e pode entrar puro.
-    # As frases nao levam acento porque classify_document faz apenas .lower(), sem
-    # remover acento — a frase tem de casar o texto COMO IMPRESSO. "dar modelo 1" e' a
-    # forma do caso real (SEFAZ-MT/JUCEMAT) e nao tem acento nenhum.
-    # 🔴 "documento de arrecadacao estadual" FICOU DE FORA, e nao por precaucao: e' o
-    # nome por EXTENSO do DAE em Pernambuco ("DAE JUCEPE — Documento de Arrecadacao
-    # Estadual", conta 1103) e no Ceara ("DAE - Documento de Arrecadacao Estadual",
-    # conta 821). Como este bucket vem ANTES do DAE, a frase faria TODO DAE ser gravado
-    # como DAR / DARE. O nome oficial do DARE — "de RECEITAS estaduais" — e' uma string
-    # disjunta dessa e pode ficar.
-    _DAR_DARE:    ["dare","documento de arrecadacao de receitas estaduais",
-                   "dar modelo 1","dar-1","dar/aut","dar avulso"],
-    "DAE":        ["dae","documento de arrecadacao do esocial"],
-    "GNRE":       ["gnre","guia nacional de recolhimento"],
-    "IPVA":       ["ipva","guia de ipva"],
-    "IPTU":       ["iptu","guia de iptu"],
-    _DAM_DUAM:    ["duam","documento de arrecadacao municipal"],
-    "ISS":        ["guia de iss","guia iss","recolhimento de iss","iss a recolher"],
-    "ITBI":       ["itbi","guia de itbi","imposto de transmissao"],
-    "GARE":       ["gare"],
-    # Tributo generico: fallback para guias de arrecadacao nao identificadas acima.
-    "TRIBUTO":    ["guia de recolhimento","guia de pagamento","documento de arrecadacao"],
-    "SEGURO":     ["apólice","apolice","seguradora","prêmio do seguro","premio do seguro",
-                   "seguro de vida","seguro empresarial","seguro auto"],
-    "FECHAMENTO": ["fechamento da fatura","extrato mensal","fatura do mês","fatura do mes",
-                   "resumo da fatura","extrato de fechamento"],
-    "FATURA":     ["conta do mês","total da fatura","vencimento da fatura"],
-    "BOLETO":     ["cedente","beneficiário","linha digitável","nosso número","sacado"],
-}
-
 def _ns(s: str) -> str:
     """normalize_search equivalente em Python: remove acentos + lowercase."""
     return unicodedata.normalize('NFKD', s or '').encode('ascii', 'ignore').decode().strip().lower()
@@ -586,46 +541,19 @@ TAX_DOC_TYPES = {
     )
 }
 
-# --- Classificação ---
-def classify_document(text: str) -> str:
-    t = text.lower()
-    for doc_type, keys in KEYWORDS.items():
-        if any(k in t for k in keys):
-            return doc_type
-    return "outro"
-
-# --- Extratores por regex ---
-def extract_cnpj(text):
-    m = re.search(r"\d{2}[\.\s]?\d{3}[\.\s]?\d{3}[\/\.\s]?\d{4}[-\.\s]?\d{2}", text)
-    return re.sub(r"\D","",m.group()) if m else None
-
-def extract_amount(text):
-    m = re.search(r"(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{2})?|\d+,\d{2})", text)
-    if m:
-        try:
-            return round(float(m.group(1).replace(".","").replace(",",".")), 2)
-        except ValueError:
-            return None
-    return None
-
-def extract_date(text):
-    m = re.search(r"(\d{2})/(\d{2})/(\d{4})", text)
-    if m:
-        return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
-    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", text)
-    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
-
 # Codigos de pagamento FEBRABAN: modulo proprio, SEM dependencias pesadas — o caminho do
 # corpo do e-mail importa `febraban` direto, sem arrastar pandas/pdfplumber. Reexportado
 # aqui para que todo call site (e teste) que ja usava `extract_pdf.<nome>` siga valendo.
 from febraban import (  # noqa: F401 — reexport intencional
     _coerce_date, _due_date_plausible, _normalize_barcode_format,
     amount_from_arrecadacao, amount_from_barcode, arrecadacao_44,
-    arrecadacao_dv_refuted, arrecadacao_value_refuted, BARCODE_DISCARDED_NOTE_PREFIX,
+    arrecadacao_dv_refuted, arrecadacao_line_is_consistent, arrecadacao_value_refuted,
+    BARCODE_DISCARDED_NOTE_PREFIX,
     authoritative_barcode_due_date, barcode_discarded_note,
     barcode_due_date_supersedes, barcode_dv_refuted, barcode_was_discarded, is_tax_guide,
-    due_date_corrected_note, due_date_extension_note, strip_due_date_notes,
-    barcode_self_refuted, due_date_from_barcode, extract_barcode,
+    due_date_corrected_from, due_date_corrected_note, due_date_extension_note,
+    strip_due_date_notes,
+    barcode_self_refuted, due_date_from_barcode,
     extract_linha_digitavel, is_boleto_barcode, normalize_barcode,
     normalize_barcode_allow_misread,
 )
@@ -906,7 +834,7 @@ def apply_arrecadacao_deadline(rec: dict, deadline, *, doc_due_date=None) -> boo
     if iso is None:
         return False
     if doc_due_date is not None and arrecadacao_deadline_refuted(iso, doc_due_date):
-        _append_note(rec, f"Data-limite da guia DESCARTADA — {iso} é implausível ante o "
+        _append_note_once(rec, f"Data-limite da guia DESCARTADA — {iso} é implausível ante o "
                           f"vencimento lido do documento ({doc_due_date}); "
                           f"transcrição visual da data refutada")
         return False
@@ -1096,27 +1024,6 @@ def _try_barcode_vision(pdf_path: Path) -> str | None:
         return None
 
 
-def extract_invoice_number(text, doc_type):
-    if doc_type in ("nfe","nfse"):
-        m = re.search(r"n[ºo°]?\.?\s*(\d{6,9})", text, re.IGNORECASE)
-        return m.group(1) if m else None
-    if doc_type == "fatura":
-        m = re.search(r"fatura\s+n[ºo°]?\.?\s*(\d+)", text, re.IGNORECASE)
-        return m.group(1) if m else None
-    return None
-
-def extract_supplier_name(text, doc_type):
-    hints = {"boleto":["cedente","beneficiário final","beneficiário"],"nfe":["emitente","razão social"],
-             "nfse":["prestador","razão social"],"fatura":["operadora","empresa"]}
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if any(k in line.lower() for k in hints.get(doc_type,[])):
-            for j in range(i+1, min(i+4,len(lines))):
-                c = lines[j].strip()
-                if len(c) > 5:
-                    return c[:120]
-    return None
-
 # --- Nº do Documento do boleto (linha "Data do Documento | Nº do Documento | Espécie") ---
 # O "Nº do Documento" é o número que o BENEFICIÁRIO deu ao título (NF, duplicata, parcela) — é
 # o que o usuário confere no papel e o que a coluna "Nº Documento" de /consulta mostra. O
@@ -1212,6 +1119,8 @@ def apply_boleto_document_number(rec: dict, text) -> dict:
 # QUIMICA LTDA). Só atua quando o rótulo "Beneficiário Final" existe no texto do PDF.
 _BENEF_FINAL_LABEL_RE = re.compile(r'(?i)benefici[aá]rio\s+final')
 _CNPJ_ANY_RE = re.compile(r'\d{2}\.?\d{3}\.?\d{3}/\d{4}-?\d{2}')
+# Sobre texto ja normalizado por `_ns`. "Sacador" (avalista) nao casa.
+_PAYER_LABEL_RE = re.compile(r'\b(pagador|sacado)\b')
 
 def extract_beneficiario_final(text):
     """(nome, cnpj_digitos) do 'Beneficiário Final' do boleto, ou (None, None). O
@@ -1232,6 +1141,9 @@ def extract_beneficiario_final(text):
         m = _CNPJ_ANY_RE.search(window)
         cnpj = re.sub(r"\D", "", m.group(0)) if m else None
         name_part = window[:m.start()] if m else window
+        # Campo VAZIO: o CNPJ que vem depois de "Pagador"/"Sacado" e o do pagador.
+        if _PAYER_LABEL_RE.search(_ns(name_part)):
+            continue
         # Corta o rótulo 'CNPJ'/'CPF' e a pontuação da cauda do nome.
         name = re.split(r'(?i)\bcnpj\b|\bcpf\b', name_part)[0].strip(" ,.-:;/")
         if len(name) >= 4:
@@ -1267,14 +1179,6 @@ def apply_beneficiario_final(rec, text):
         rec["processing_notes"] = (
             f"{rec['processing_notes']} | {note}" if rec.get("processing_notes") else note
         )
-
-def extract_payment_method(text, doc_type):
-    if doc_type == "boleto": return "boleto"
-    t = text.lower()
-    if "pix" in t: return "pix"
-    if "ted" in t or "transferência" in t: return "ted"
-    if "cartão" in t or "cartao" in t: return "cartão"
-    return "outro"
 
 # --- Verificar se PDF é scan ---
 # Abaixo disto o texto extraível não descreve documento nenhum: o PDF é imagem.
@@ -1495,14 +1399,18 @@ def extract_with_vision(pdf_path):
 
     block, src = _vision_source_block(Path(pdf_path))
     client = anthropic.Anthropic(api_key=api_key, timeout=CLAUDE_API_TIMEOUT_SECONDS)
-    resp = client.messages.create(
-        model=CLAUDE_MODEL, max_tokens=VISION_MAX_TOKENS, temperature=0,
-        messages=[{"role":"user","content":[
-            block,
-            {"type":"text","text":EXTRACTION_PROMPT}
-        ]}]
-    )
-    return _response_text(resp, f"Vision ({Path(pdf_path).name})"), src
+    # JSON malformado apos as tentativas devolve o texto mesmo assim: quem transforma isso em
+    # registro de falha (reprocessavel) e `_build_records_vision`.
+    text, _data, _error = _request_json(
+        lambda: client.messages.create(
+            model=CLAUDE_MODEL, max_tokens=VISION_MAX_TOKENS, temperature=0,
+            messages=[{"role":"user","content":[
+                block,
+                {"type":"text","text":EXTRACTION_PROMPT}
+            ]}]
+        ),
+        f"Vision ({Path(pdf_path).name})")
+    return text, src
 
 
 def _response_text(resp, origem: str) -> str:
@@ -1530,6 +1438,30 @@ def _response_text(resp, origem: str) -> str:
     ).strip()
 
 
+def _request_json(create, origem: str) -> tuple:
+    """Chama o modelo ate a resposta ser JSON: `(texto, dados, erro)` — `erro` None = parseou.
+
+    🔴 Retry SÓ para JSON malformado: mesmo com temperature=0 o modelo as vezes emite
+    `"...".replace(" ","")` no campo do barcode (conta 2678, 2026-11-25) e o parse falha.
+    A falha e intermitente, entao uma releitura resolve. Erro de API e truncagem sobem
+    direto (tem tratamento proprio no chamador)."""
+    for attempt in range(1, JSON_PARSE_ATTEMPTS + 1):
+        text = _response_text(create(), origem)
+        try:
+            data = _parse_json_payload(text)
+        except json.JSONDecodeError as exc:
+            if attempt == JSON_PARSE_ATTEMPTS:
+                log.warning(f"  Resposta de {origem} com JSON inválido após "
+                            f"{JSON_PARSE_ATTEMPTS} tentativas ({exc})")
+                return text, None, exc
+            log.warning(f"  Resposta de {origem} com JSON inválido ({exc}) — "
+                        f"nova tentativa {attempt + 1}/{JSON_PARSE_ATTEMPTS}")
+            continue
+        if attempt > 1:
+            log.info(f"  Leitura de {origem} recuperada na tentativa {attempt}")
+        return text, data, None
+
+
 # --- Extração de campos via Claude (texto do PDF) ---
 def extract_fields_with_claude(text: str) -> dict:
     """Envia o texto do PDF ao Claude e retorna os campos como dict.
@@ -1543,21 +1475,24 @@ def extract_fields_with_claude(text: str) -> dict:
         raise ApiUnavailableError("ANTHROPIC_API_KEY não definida no .env")
 
     client = anthropic.Anthropic(api_key=api_key, timeout=CLAUDE_API_TIMEOUT_SECONDS)
-    resp = client.messages.create(
-        model=CLAUDE_MODEL, max_tokens=VISION_MAX_TOKENS, temperature=0,
-        messages=[{"role":"user","content":
-            f"{EXTRACTION_PROMPT}\n\nTEXTO DO DOCUMENTO:\n{text[:12000]}"
-        }]
-    )
-    return _parse_json_payload(_response_text(resp, "Claude (texto)"))
+    _text, data, error = _request_json(
+        lambda: client.messages.create(
+            model=CLAUDE_MODEL, max_tokens=VISION_MAX_TOKENS, temperature=0,
+            messages=[{"role":"user","content":
+                f"{EXTRACTION_PROMPT}\n\nTEXTO DO DOCUMENTO:\n{text[:12000]}"
+            }]
+        ),
+        "Claude (texto)")
+    if error is not None:
+        raise error
+    return data
 
 # --- Helpers de normalizacao ---
 def _strip_json_fences(text: str) -> str:
     """Remove cercas markdown (```json ... ```) que o modelo possa incluir."""
-    t = text.strip()
-    t = re.sub(r"^```(?:json)?\s*", "", t)
-    t = re.sub(r"\s*```$", "", t)
-    return t.strip()
+    t = re.sub(r"^```(?:json)?\s*", "", text.strip())
+    # Sem regex no fim: `\s*```$` e quadratico numa resposta com longa sequencia de espacos.
+    return t.removesuffix("```").strip()
 
 
 def _parse_json_payload(text: str):
@@ -1812,48 +1747,6 @@ def build_record_from_json(pdf_path, data: dict, source: str) -> dict:
     return rec
 
 
-# --- Montar registro por regex (fallback quando Claude indisponivel) ---
-def build_record_regex(pdf_path, raw: str, source: str) -> dict:
-    now = datetime.now(timezone.utc).isoformat()
-    dt  = classify_document(raw)
-    notes = ["Extração por regex (fallback) — conferir valores"]
-    rec = {
-        "source_file": pdf_path.name, "document_type": _normalize_doc_type(dt),
-        "extraction_source": source,
-        "supplier_name": extract_supplier_name(raw, dt),
-        "supplier_cnpj": extract_cnpj(raw),
-        "invoice_number": extract_invoice_number(raw, dt),
-        "competence_date": None,
-        "due_date": extract_date(raw), "issue_date": None,
-        "amount": extract_amount(raw), "currency": "BRL",
-        "payment_method": extract_payment_method(raw, dt),
-        "barcode": extract_barcode(raw), "description": None,
-        "status": "pendente", "nosso_numero": None,
-        "supplier_cpf": None,
-        "payer_name": None, "payer_cnpj": None,
-        "processing_notes": None, "extracted_at": now,
-    }
-    for vf in VALUE_FIELDS_ZERO:
-        rec[vf] = 0
-    rec["amount_charged"] = resolve_amount_charged(rec)
-    if len(raw) < 80:
-        notes.append("Texto insuficiente — considerar Vision")
-    # Materializa ANTES dos `apply_*`, pelo mesmo motivo de `build_record_from_json`: o join
-    # no fim apagava a nota que eles escrevem em `processing_notes`.
-    rec["processing_notes"] = " | ".join(notes)
-    apply_boleto_barcode_override(rec)
-    apply_barcode_due_date(rec)   # fator do barcode x data lida — politica em barcode_due_date_supersedes
-    notes = []
-    ensure_due_date(rec, notes)
-    if not has_document_number(rec["invoice_number"]):
-        rec["invoice_number"] = fallback_invoice_number(
-            rec["document_type"], rec["due_date"], rec.get("amount"), rec.get("payment_method"))
-        notes.append(SYNTHETIC_INVOICE_NOTE)
-    for nota in notes:
-        _append_note(rec, nota)
-    return rec
-
-
 # --- Montar registro (dispatcher) ---
 def build_records(pdf_path, raw, source, doc_text=None) -> list:
     """Registros de um arquivo — UM por pagavel (carne escaneado devolve N).
@@ -1973,9 +1866,15 @@ def _build_records_vision(pdf_path, raw, source, doc_text=None) -> list:
 
 
 def _build_records_text(pdf_path, raw, source) -> list:
-    # pdf_text: tenta Claude e cai para regex APENAS em falhas de documento.
-    # Erro de API (credito/auth/rate-limit) propaga como ApiUnavailableError —
-    # o fallback regex gravaria fornecedor vazio e valor errado como sucesso.
+    """Registro a partir da leitura do TEXTO pelo Claude — a unica leitura do texto.
+
+    🔴 NAO HA contingencia por regex, e nao reintroduzir: quando a leitura falha, o resultado e
+    um registro de FALHA (o `_extract_records` ainda tenta o Vision no PDF; falhando tambem, o
+    erro fica visivel e reprocessavel). Valor, vencimento, fornecedor e CNPJ deduzidos do texto
+    viravam conta "bem-sucedida" e errada — a unica que essa via gravou em 1.365 contas de
+    texto saiu com R$ 1,00 no lugar de R$ 716,14 (conta 2678). Erro de API propaga como
+    ApiUnavailableError.
+    """
     try:
         data = extract_fields_with_claude(raw)
         itens = _json_records(data)
@@ -1985,12 +1884,12 @@ def _build_records_text(pdf_path, raw, source) -> list:
             # pede ARRAY, entao o modelo responde N aqui tambem. Gravar os N neste ponto NAO
             # da: o pos-processamento abaixo (`extract_linha_digitavel(raw)`, `apply_*`) e do
             # documento INTEIRO e daria a TODOS o barcode do PRIMEIRO — colisao na dedup, que
-            # faz os demais sumirem. Devolver FALHA aqui e melhor que 1 conta de regex
-            # "bem-sucedida" com os outros pagaveis perdidos em silencio — e, na pratica,
-            # RECUPERA o documento: sem `amount`, o `_extract_records` cai no fallback tier-2,
-            # que manda o PDF inteiro ao Vision — o caminho que ACEITA array e devolve os N
-            # com o barcode de CADA item. So se o Vision tambem falhar a falha persiste, e ai
-            # o e-mail fica 'pendente' (visivel, reprocessavel) em vez de 'extraído' com 1
+            # faz os demais sumirem. Devolver FALHA aqui e melhor que 1 conta "bem-sucedida"
+            # com os outros pagaveis perdidos em silencio — e, na pratica, RECUPERA o
+            # documento: sem `amount`, o `_extract_records` cai no fallback tier-2, que manda
+            # o PDF inteiro ao Vision — o caminho que ACEITA array e devolve os N com o
+            # barcode de CADA item. So se o Vision tambem falhar a falha persiste, e ai o
+            # e-mail fica 'pendente' (visivel, reprocessavel) em vez de 'extraído' com 1
             # conta errada.
             log.warning(f"  {len(itens)} pagáveis num único PDF de texto — split por página "
                         f"não separou; registro de falha (reprocessável)")
@@ -2001,22 +1900,22 @@ def _build_records_text(pdf_path, raw, source) -> list:
             raise ValueError("resposta do modelo sem nenhum documento reconhecível")
         rec = build_record_from_json(pdf_path, itens[0], source)
     except VisionTruncatedError as e:
-        # Truncagem NAO e "documento ruim": o modelo leu, nos cortamos. Cair no regex gravaria
-        # UMA conta de qualidade regex marcada como SUCESSO — o mesmo defeito que o teto de
-        # tokens existe para matar, so que pela porta do texto. Precede o `except Exception`.
+        # Truncagem NAO e "documento ruim": o modelo leu, nos cortamos. O motivo proprio vai na
+        # falha, para /erros distinguir teto de tokens de documento ilegivel. Precede o
+        # `except Exception`.
         log.warning(f"  Extração via Claude (texto) truncada — registro de falha ({e})")
         return [_failure_record(pdf_path, f"Resposta do modelo truncada: {e}")]
     except Exception as e:
         if _is_api_unavailable(e):
             raise ApiUnavailableError(str(e)) from e
         if _api_rejected_document(e):
-            # A API recusou ESTE documento. O regex abaixo e fallback para resposta ilegivel do
-            # modelo, nao para documento que nem foi lido: cair nele gravaria uma conta de
-            # qualidade regex marcada como SUCESSO. Falha explicita, com o motivo da API.
+            # A API recusou ESTE documento. Falha explicita, com o motivo que a API deu.
             log.warning(f"  API recusou o documento ({e}) — registro de falha")
             return [_failure_record(pdf_path, f"Documento recusado pela API: {e}")]
-        log.warning(f"  Extração via Claude (texto) falhou ({e}) — fallback regex")
-        rec = build_record_regex(pdf_path, raw, source)
+        # Traceback preservado para o inesperado; JSON invalido ja foi relido e logado.
+        log.warning(f"  Leitura do texto pelo Claude falhou ({e}) — registro de falha",
+                    exc_info=not isinstance(e, json.JSONDecodeError))
+        return [_failure_record(pdf_path, f"Leitura do texto pelo modelo falhou: {e}")]
 
     # Barcode: regex deterministica tem prioridade sobre o LLM.
     # Se nao encontrar no texto (ex: fonte OCR-B ilegivel), tenta Vision.
@@ -2036,6 +1935,10 @@ def _build_records_text(pdf_path, raw, source) -> list:
     # barras — e NAO o "Valor Principal" que o LLM copia do lado. SOBRESCREVE, porque o
     # numero errado tambem e um numero e o `apply_barcode_amount` acima nao o corrigiria.
     apply_arrecadacao_amount(rec)
+    # 🔴 Data PRESUMIDA sai antes de o fator decidir: o codigo recuperado AQUI chega depois de o
+    # builder ter posto "hoje", que passava por data lida e vencia o fator de um boleto atrasado.
+    bank_code = bool(rec.get("barcode")) and arrecadacao_44(rec["barcode"]) is None
+    presumed = bank_code and _clear_presumed_due_date(rec)
     # Vencimento pelo fator do barcode recuperado aqui (regex/Vision) — idempotente com o
     # builder; cobre o caso do LLM ter perdido o barcode que o regex/Vision recuperou. Os gates
     # (valor + venc >= emissao) evitam sobrescrever com fator mal lido/stale.
@@ -2044,6 +1947,8 @@ def _build_records_text(pdf_path, raw, source) -> list:
     # presente e plausivel (>= emissao), VENCE o LLM e o fator do barcode — a data impressa e a
     # verdade do boleto (id 473/474 securitizado: fator stale de 2025 vs vencimento impresso de 2026).
     apply_text_due_date(rec, raw)
+    if presumed:
+        _settle_due_date_dependents(rec)  # sem outra fonte, volta a presumida, marcada
     # Boleto com PIX: barcode de boleto valido (recuperado aqui via regex/Vision)
     # define o pagamento como boleto, sobrepondo um payment_method='pix' do LLM.
     apply_boleto_barcode_override(rec)
@@ -2129,20 +2034,31 @@ _ARRECADACAO_LINE_RE = re.compile(
     r"\d{11}[-.\s]?\d[-.\s]+\d{11}[-.\s]?\d[-.\s]+\d{11}[-.\s]?\d[-.\s]+\d{11}[-.\s]?\d"
 )
 _BARCODE_48_RE = re.compile(r"(?<!\d)\d{48}(?!\d)")
+# Mesma forma, testada a cada INICIO de grupo de digitos (lookahead permite sobreposicao):
+# um numero longo antes da linha fazia o casamento comecar nele e consumir a linha real.
+_ARRECADACAO_OVERLAP_RE = re.compile(
+    r"(?<!\d)(?=(" + _ARRECADACAO_LINE_RE.pattern + r")(?!\d))")
 
 
-def _text_has_arrecadacao_barcode(text: str) -> bool:
-    """True se o texto tem uma linha digitável/código de ARRECADAÇÃO de 48 dígitos
-    (tributo/guia/concessionária) — validado por is_boleto_barcode. extract_linha_digitavel
+def _text_arrecadacao_barcode(text: str) -> "str | None":
+    """A linha digitável/código de ARRECADAÇÃO de 48 dígitos do texto, ou None.
+
+    Tributo, guia ou concessionária — validado por is_boleto_barcode. extract_linha_digitavel
     só cobre o boleto FEBRABAN de 47; esta é a outra família de pagável impressa."""
     t = text or ""
     for m in _ARRECADACAO_LINE_RE.finditer(t):
-        if is_boleto_barcode(re.sub(r"\D", "", m.group())):
-            return True
+        digits = re.sub(r"\D", "", m.group())
+        if is_boleto_barcode(digits):
+            return digits
     for m in _BARCODE_48_RE.finditer(t):
         if is_boleto_barcode(m.group()):
-            return True
-    return False
+            return m.group()
+    # Ultima passada, so aceita com TODOS os DVs conferindo.
+    for m in _ARRECADACAO_OVERLAP_RE.finditer(t):
+        digits = re.sub(r"\D", "", m.group(1))
+        if arrecadacao_line_is_consistent(digits):
+            return digits
+    return None
 
 
 def _page_has_payable(text: str) -> bool:
@@ -2156,7 +2072,7 @@ def _page_has_payable(text: str) -> bool:
     real do FGTS: p.1-2 têm PIX, p.3-10 de relação de trabalhadores não têm nada)."""
     return (
         bool(extract_linha_digitavel(text))
-        or _text_has_arrecadacao_barcode(text)
+        or _text_arrecadacao_barcode(text) is not None
         or _has_pix_emv(text)
     )
 
@@ -2333,10 +2249,207 @@ def _adopt_arrecadacao_barcode(vrec: dict, candidate) -> bool:
     if bc_amount is None or abs(v_amount - bc_amount) > 0.01:
         return False
     vrec["barcode"] = normalize_barcode_allow_misread(candidate)
-    restantes = [s for s in (vrec.get("processing_notes") or "").split(" | ")
-                 if s and not s.startswith(BARCODE_DISCARDED_NOTE_PREFIX)]
-    vrec["processing_notes"] = " | ".join(restantes) or None
+    _drop_barcode_discard_note(vrec)
     return True
+
+
+def _drop_barcode_discard_note(rec: dict) -> None:
+    """Retira a marca de descarte quando o registro volta a ter um codigo confiavel."""
+    restantes = [s for s in (rec.get("processing_notes") or "").split(" | ")
+                 if s and not s.startswith(BARCODE_DISCARDED_NOTE_PREFIX)]
+    rec["processing_notes"] = " | ".join(restantes) or None
+
+
+def _is_trusted_payment_code(code) -> bool:
+    """Codigo de pagamento que vale preservar: boleto, ou arrecadacao com DV geral nao refutado.
+
+    🔴 `is_boleto_barcode` nao reconhece a arrecadacao de 44 digitos (so a de 48), que e a forma
+    que o Vision costuma devolver."""
+    return bool(is_boleto_barcode(code)) or (
+        arrecadacao_44(code) is not None and not arrecadacao_dv_refuted(code))
+
+
+def _adopt_text_barcode(vrec: dict, doc_text, model_item: "dict | None" = None) -> None:
+    """Codigo IMPRESSO no texto no registro unico que o Vision leu do mesmo documento.
+
+    No caminho de texto os digitos do texto sao deterministicos e vencem a leitura do modelo;
+    quando o registro inteiro passa a vir do Vision (leitura de texto falha ou sem valor), essa
+    evidencia se perdia — e o codigo e a 1a impressao da dedup e a fonte do vencimento.
+
+    So adota com DUAS leituras independentes de acordo: DV do codigo nao refutado E valor do
+    codigo igual ao que o Vision leu. Divergencia nao altera nada e vai para a observacao.
+
+    Com o codigo do registro igual ao do texto (adotado agora ou ja lido pelo Vision), o
+    vencimento passa por `_apply_text_due_to_vision`. `model_item` e o item cru do modelo."""
+    text = doc_text or ""
+    code = normalize_barcode(extract_linha_digitavel(text))   # estrito: DV refutado sai
+    value = amount_from_barcode(code)
+    if value is None:
+        code = normalize_barcode_allow_misread(_text_arrecadacao_barcode(text))
+        value = amount_from_arrecadacao(code)                 # None se o DV geral refuta
+    if value is None:
+        return
+    read = _to_decimal(vrec.get("amount"))
+    if read is None or abs(read - value) > 0.01:
+        shown = "nenhum" if read is None else f"R$ {read:.2f}"
+        _append_note_once(vrec, f"Valor lido pelo Vision ({shown}) DIVERGE do código de barras "
+                                f"impresso no texto (R$ {value:.2f}): conferir")
+        return
+    own = vrec.get("barcode")
+    if own != code and _is_trusted_payment_code(own) and (
+            (arrecadacao_44(own) or own) != (arrecadacao_44(code) or code)):
+        # Outro codigo, nao refutado, de mesmo valor: pode ser OUTRO boleto. Trocar juntaria o
+        # codigo de um com o fornecedor e os numeros do outro.
+        _append_note_once(vrec, "Código de barras lido pelo Vision difere do impresso no texto "
+                                "(mesmo valor): conferir")
+        return
+    if own != code:
+        _undo_discarded_barcode_due_date(vrec)
+        if arrecadacao_44(code) is None:
+            # So no boleto bancario: a arrecadacao nao tem fator, e nela a marca pode
+            # acompanhar uma data-limite REAL.
+            _clear_presumed_due_date(vrec)
+        vrec["barcode"] = code
+        _drop_barcode_discard_note(vrec)
+        apply_boleto_barcode_override(vrec)
+        apply_barcode_due_date(vrec)
+    _apply_text_due_to_vision(vrec, text, model_item or {})
+    _settle_due_date_dependents(vrec)
+
+
+# Segmentos de arrecadacao (2a posicao do codigo) de CONCESSIONARIA: saneamento, energia/gas e
+# telecom. Neles o "Vencimento" impresso e o vencimento da conta, nao o de um tributo.
+_UTILITY_SEGMENTS = frozenset("234")
+_AMBIGUOUS_PRINTED_DUE_NOTE = ("Vencimento impresso no texto não aplicado (mais de uma data ou "
+                               "anterior ao fator confirmado): conferir")
+
+
+def _is_guide_due(vrec: dict) -> bool:
+    """O "Vencimento" impresso neste registro e o de um TRIBUTO (e nao o prazo de pagar)?"""
+    if is_tax_guide(vrec.get("document_type")):
+        return True
+    code = arrecadacao_44(vrec.get("barcode"))
+    return code is not None and code[1] not in _UTILITY_SEGMENTS
+
+
+def _printed_due_is_safe(vrec: dict, text: str) -> bool:
+    """A data sob "Vencimento" pode sobrepor a leitura visual?
+
+    Nao quando ha datas DIFERENTES sob o rotulo ("Proximo Vencimento"), nem quando ela e
+    anterior ao fator do codigo e o Vision leu exatamente o fator (duas fontes de acordo)."""
+    if len(set(_TEXT_DUE_RE.findall(text))) > 1:
+        return False
+    printed = extract_due_date_from_text(text)
+    factor = authoritative_barcode_due_date(
+        vrec.get("barcode"), vrec.get("amount"),
+        vrec.get("issue_date") or vrec.get("extracted_at"),
+        issue_date=vrec.get("issue_date"))
+    confirmed = factor is not None and str(vrec.get("due_date") or "")[:10] == factor
+    return not (printed and confirmed and printed < factor)
+
+
+def _apply_text_due_to_vision(vrec: dict, text: str, model_item: dict) -> None:
+    """Datas impressas no registro do Vision cujo codigo E o impresso no texto.
+
+    Boleto bancario e concessionaria: a data de "Vencimento" impressa vence, quando nao e
+    ambigua (`_printed_due_is_safe`).
+
+    🔴 GUIA DE TRIBUTO: "Vencimento" e o vencimento do tributo. So entra quando o registro
+    nao tem data lida (presumida); senao faria a guia nascer vencida por cima da data-limite
+    que o modelo leu. A data-limite do texto vence a do modelo."""
+    guide = _is_guide_due(vrec)
+    # Data ilegivel do modelo ("N/A") vale o mesmo que data presumida: nao ha data lida.
+    unread = (DUE_DATE_ABSENT_NOTE in (vrec.get("processing_notes") or "")
+              or _iso_date(vrec.get("due_date")) is None)
+    deadline = extract_payment_deadline_from_text(text)
+    wants_label = not guide or unread
+    safe = _printed_due_is_safe(vrec, text)
+    read = None if unread else str(vrec.get("due_date"))[:10]
+    if wants_label and safe:
+        apply_text_due_date(vrec, text)
+    else:
+        if wants_label and extract_due_date_from_text(text):
+            _append_note_once(vrec, _AMBIGUOUS_PRINTED_DUE_NOTE)
+        apply_arrecadacao_deadline(vrec, deadline)
+    if deadline is None:
+        _apply_model_deadline(vrec, text, model_item)
+    # TROCA NUNCA SILENCIOSA: o rotulo tambem casa frase de instrucao ("apos o vencimento ...
+    # ate 05/12") e, em guia sem data lida, traz o vencimento do tributo.
+    printed = extract_due_date_from_text(text)
+    if printed and vrec.get("due_date") == printed and printed != read:
+        # Prefixo canonico: se a gravacao redecidir a data, esta nota sai junto.
+        _append_note_once(vrec, f"Vencimento gravado {printed} pelo texto impresso, no lugar da "
+                                f"leitura visual ({read or 'sem data'}): confira o papel")
+
+
+def _apply_model_deadline(vrec: dict, text: str, model_item: dict) -> None:
+    """Data-limite do modelo, que o builder nao aplica quando o registro chega sem codigo.
+
+    🔴 So com CONTRAPROVA: o vencimento valido que o modelo leu ou, na falta, o impresso
+    no texto. Sem referencia nenhuma a data nao entra."""
+    model_deadline = _iso_date(model_item.get("payment_deadline"))
+    if model_deadline is None or arrecadacao_44(vrec.get("barcode")) is None:
+        return
+    reference = (_iso_date(model_item.get("due_date"))
+                 or extract_due_date_from_text(text))
+    if reference is None:
+        if vrec.get("due_date") != model_deadline:
+            _append_note_once(vrec, f"Data-limite da guia não aplicada ({model_deadline}): sem "
+                                    f"vencimento lido para conferir")
+        return
+    if (vrec.get("due_date") == model_deadline
+            and arrecadacao_deadline_refuted(model_deadline, reference)):
+        vrec["due_date"] = reference     # o builder a aceitou sem ter com o que comparar
+    apply_arrecadacao_deadline(vrec, model_deadline, doc_due_date=reference)
+
+
+def _first_payload_item(raw) -> dict:
+    """Primeiro documento cru da resposta do modelo; {} quando nao ha."""
+    try:
+        items = _json_records(_parse_json_payload(raw))
+    except json.JSONDecodeError:
+        return {}
+    return items[0] if items else {}
+
+
+def _undo_discarded_barcode_due_date(rec: dict) -> None:
+    """Desfaz o que o codigo DESCARTADO decidiu sobre o vencimento.
+
+    O builder usa o codigo antes de descarta-lo (valor e fator costumam estar certos). Quando um
+    codigo conferido toma o lugar dele, o fator ruim nao pode seguir valendo como "data lida no
+    documento": volta o que o modelo leu (ou nada) e as notas que citavam o fator saem."""
+    notes = rec.get("processing_notes")
+    if not barcode_was_discarded(notes):
+        return
+    due = rec.get("due_date")
+    if strip_due_date_notes(notes, keep_corrected_to=due) != strip_due_date_notes(notes):
+        rec["due_date"] = due_date_corrected_from(notes, due)
+    rec["processing_notes"] = strip_due_date_notes(notes)
+
+
+def _clear_presumed_due_date(rec: dict) -> bool:
+    """Data PRESUMIDA (hoje) nao e data lida: sai antes de o fator decidir.
+
+    Mantida, ela passava por "lida no documento" e vencia o fator de um boleto atrasado como se
+    fosse prorrogacao. Sem outra fonte, `_settle_due_date_dependents` a recoloca, marcada.
+    True = havia data presumida e ela saiu."""
+    if DUE_DATE_ABSENT_NOTE not in (rec.get("processing_notes") or ""):
+        return False
+    rec["due_date"] = None
+    _drop_absent_due_date_note(rec)
+    return True
+
+
+def _settle_due_date_dependents(rec: dict) -> None:
+    """Depois de o vencimento mudar: garante uma data e refaz o numero SINTETICO, que a embute."""
+    extra = []
+    ensure_due_date(rec, extra)
+    for note in extra:
+        _append_note_once(rec, note)
+    if SYNTHETIC_INVOICE_NOTE in (rec.get("processing_notes") or ""):
+        rec["invoice_number"] = fallback_invoice_number(
+            rec.get("document_type"), rec.get("due_date"), rec.get("amount"),
+            rec.get("payment_method"))
 
 
 def _recover_arrecadacao_barcode(pdf_path, recs: list) -> bool:
@@ -2383,6 +2496,10 @@ def _tier2_vision(pdf_path, recs: list, doc_text) -> list:
     log.info(f"  → {motivo} recuperado via Vision ({len(vrecs)} registro(s))")
     if len(vrecs) == 1:
         _adopt_arrecadacao_barcode(vrecs[0], recs[0].get("barcode"))
+        _adopt_text_barcode(vrecs[0], doc_text, _first_payload_item(vraw))
+        _recover_arrecadacao_barcode(pdf_path, vrecs)   # so age se o codigo foi descartado
+        # O registro deixou de vir do texto, mas a regra do credor real continua valendo.
+        apply_beneficiario_final(vrecs[0], doc_text)
     return vrecs
 
 

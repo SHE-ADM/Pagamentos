@@ -19,6 +19,7 @@ Garantias:
 Os casos de fluxo executam `main()` — a função de topo —, com o bucket e o banco dublados.
 """
 
+import http.client
 import importlib.util
 import sys
 import tempfile
@@ -97,6 +98,8 @@ class MainTest(unittest.TestCase):
         self.objetos["recente.pdf"] = (agora - timedelta(minutes=4)).isoformat()
         self.removidos: list = []
         self.registro_no_delete: list = []
+        self.restaurados: list = []
+        self.sem_copia: set = set()
 
     def _rest(self, path, order="id"):
         tabela = path.split("?")[0]
@@ -108,13 +111,22 @@ class MainTest(unittest.TestCase):
             "email_processing_errors": [],
         }[tabela]
 
+    def _baixa(self, nome):
+        return None if nome in self.sem_copia else b"conteudo de " + nome.encode()
+
+    def _devolve(self, nome, dados):
+        self.assertEqual(dados, b"conteudo de " + nome.encode())
+        self.restaurados.append(nome)
+        return True
+
     def _remove(self, keys):
         # No instante do DELETE o registro JÁ tem de existir.
         self.registro_no_delete.append(sorted(p.name for p in self.log_dir.glob("*.txt")))
         self.removidos.extend(keys)
         return len(keys)
 
-    def _roda(self, *argv, rest=None, registro=None, inspeciona=None):
+    def _roda(self, *argv, rest=None, registro=None, inspeciona=None, remove=None,
+              devolve=None):
         inspeciona = inspeciona or mock.MagicMock(return_value=False)
         patches = [
             mock.patch.object(PG, "BASE", "https://fake.supabase.co"),
@@ -123,7 +135,9 @@ class MainTest(unittest.TestCase):
             mock.patch.object(PG, "_storage_list", return_value=self.objetos),
             mock.patch.object(PG, "_rest", rest or self._rest),
             mock.patch.object(PG, "_tem_chave_fiscal", inspeciona),
-            mock.patch.object(PG, "_storage_remove", self._remove),
+            mock.patch.object(PG, "_storage_remove", remove or self._remove),
+            mock.patch.object(PG, "_baixar", self._baixa),
+            mock.patch.object(PG, "_restaurar", devolve or self._devolve),
             mock.patch.object(sys, "argv", ["purge_orphan_attachments.py", *argv]),
         ]
         if registro is not None:
@@ -179,6 +193,125 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self._roda(), 0)
         self.assertEqual((self.removidos, self._registros()), ([], []))
 
+    def _rest_que_muda(self, na_segunda, a_partir_de=2):
+        chamadas = {"n": 0}
+
+        def rest(path, order="id"):
+            if path.startswith("financial_account_control"):
+                chamadas["n"] += 1
+                if chamadas["n"] >= a_partir_de:
+                    return na_segunda()
+            return self._rest(path, order)
+
+        return rest
+
+    def test_objeto_referenciado_durante_a_purga_nao_e_apagado(self):
+        rest = self._rest_que_muda(lambda: [{"source_file": "antigo.pdf"}])
+        self.assertEqual(self._roda(rest=rest), 0)
+        self.assertEqual(self.removidos, ["antigo2.png"])
+
+    def test_erro_registrado_durante_a_purga_preserva_o_objeto(self):
+        vistas = {"n": 0}
+
+        def rest(path, order="id"):
+            if path.startswith("email_processing_errors"):
+                vistas["n"] += 1
+                if vistas["n"] > 1:
+                    return [{"raw_payload": {"source_file": "antigo2.png"}}]
+            return self._rest(path, order)
+
+        self.assertEqual(self._roda(rest=rest), 0)
+        self.assertEqual(self.removidos, ["antigo.pdf"])
+
+    def test_email_que_virou_falha_durante_a_purga_protege_o_anexo(self):
+        self.objetos["fin_Boleto_20261101_x.pdf"] = "2026-11-01T12:00:00.000Z"
+        vistas = {"n": 0}
+
+        def rest(path, order="id"):
+            if path.startswith("email_control"):
+                vistas["n"] += 1
+                if vistas["n"] > 1:
+                    return [{"status": "falha", "received_at": "2026-11-01T10:00:00+00:00",
+                             "sender_email": "fin@x.com", "subject": "Boleto"}]
+            return self._rest(path, order)
+
+        self.assertEqual(self._roda(rest=rest), 0)
+        self.assertEqual(sorted(self.removidos), ["antigo.pdf", "antigo2.png"])
+
+    def test_falha_ao_reconferir_nao_apaga(self):
+        def quebra():
+            raise PG.RestError("financial_account_control: falha de rede")
+
+        with self.assertLogs(PG.log, level="ERROR"):
+            codigo = self._roda(rest=self._rest_que_muda(quebra))
+        self.assertEqual((codigo, self.removidos), (1, []))
+
+    def test_lote_inteiro_referenciado_nao_chama_o_delete(self):
+        rest = self._rest_que_muda(
+            lambda: [{"source_file": "antigo.pdf"}, {"source_file": "antigo2.png"}])
+        self.assertEqual(self._roda(rest=rest), 0)
+        self.assertEqual((self.removidos, self.registro_no_delete), ([], []))
+
+    # ── a janela entre a reconferência e o DELETE ────────────────────────────
+    # Leituras de `financial_account_control`: 1ª inicial · 2ª antes do DELETE · 3ª depois.
+
+    def test_referencia_gravada_durante_o_delete_restaura_o_objeto(self):
+        rest = self._rest_que_muda(lambda: [{"source_file": "antigo.pdf"}], a_partir_de=3)
+        self.assertEqual(self._roda(rest=rest), 0)
+        self.assertEqual(sorted(self.removidos), ["antigo.pdf", "antigo2.png"])
+        self.assertEqual(self.restaurados, ["antigo.pdf"])
+
+    def test_sem_referencia_nova_nada_e_restaurado(self):
+        self.assertEqual(self._roda(), 0)
+        self.assertEqual(self.restaurados, [])
+
+    def test_objeto_sem_copia_nao_e_apagado(self):
+        self.sem_copia = {"antigo.pdf"}
+        self.assertEqual(self._roda(), 0)
+        self.assertEqual(self.removidos, ["antigo2.png"])
+
+    def test_falha_ao_conferir_depois_do_delete_restaura_o_lote(self):
+        def quebra():
+            raise PG.RestError("financial_account_control: falha de rede")
+
+        with self.assertLogs(PG.log, level="ERROR"):
+            codigo = self._roda(rest=self._rest_que_muda(quebra, a_partir_de=3))
+        self.assertEqual(codigo, 1)
+        self.assertEqual(sorted(self.restaurados), ["antigo.pdf", "antigo2.png"])
+
+    def test_leitura_truncada_depois_do_delete_tambem_restaura_o_lote(self):
+        # Nem toda falha de leitura vira `RestError`: resposta cortada sobe como está.
+        for erro in (http.client.IncompleteRead(b"x"), ValueError("JSON cortado")):
+            with self.subTest(erro=type(erro).__name__):
+                self.restaurados.clear()
+                self.removidos.clear()
+
+                def quebra(erro=erro):
+                    raise erro
+
+                with self.assertLogs(PG.log, level="ERROR"):
+                    codigo = self._roda(rest=self._rest_que_muda(quebra, a_partir_de=3))
+                self.assertEqual(codigo, 1)
+                self.assertEqual(sorted(self.restaurados), ["antigo.pdf", "antigo2.png"])
+
+    def test_delete_sem_resposta_restaura_o_lote(self):
+        def remove(keys):
+            raise TimeoutError("sem resposta")
+
+        with self.assertLogs(PG.log, level="ERROR"):
+            codigo = self._roda(remove=remove)
+        self.assertEqual(codigo, 1)
+        self.assertEqual(sorted(self.restaurados), ["antigo.pdf", "antigo2.png"])
+
+    def test_o_que_nao_volta_ao_bucket_fica_em_disco_e_reprova_o_run(self):
+        rest = self._rest_que_muda(lambda: [{"source_file": "antigo.pdf"}], a_partir_de=3)
+        with self.assertLogs(PG.log, level="ERROR"):
+            codigo = self._roda(rest=rest, devolve=lambda nome, dados: False)
+        self.assertEqual(codigo, 1)
+        (copia,) = self.log_dir.glob("purge_restore_*/*")
+        self.assertEqual((copia.name, copia.read_bytes()),
+                         ("antigo.pdf", b"conteudo de antigo.pdf"))
+
     def test_leitura_incompleta_aborta_sem_apagar(self):
         def _rest_quebrado(path, order="id"):
             raise PG.RestError("email_control: falha de rede")
@@ -186,6 +319,38 @@ class MainTest(unittest.TestCase):
         with self.assertLogs(PG.log, level="ERROR"):
             codigo = self._roda(rest=_rest_quebrado)
         self.assertEqual((codigo, self.removidos, self._registros()), (1, [], []))
+
+
+class RestaurarTest(unittest.TestCase):
+    """`_restaurar` executada: nunca sobrescreve, e recusa só vale com conteúdo igual."""
+
+    def _roda(self, envio, no_bucket=None):
+        pedidos = []
+
+        def abre(req, **_):
+            pedidos.append(req)
+            return envio()
+
+        with mock.patch.object(PG, "BASE", "https://fake.supabase.co"), \
+                mock.patch.object(PG.urllib.request, "urlopen", abre), \
+                mock.patch.object(PG, "_baixar", return_value=no_bucket):
+            return PG._restaurar("a b.pdf", b"x"), pedidos
+
+    def test_envia_sem_upsert(self):
+        ok, (req,) = self._roda(mock.MagicMock)
+        self.assertTrue(ok)
+        self.assertEqual((req.get_method(), req.data, req.get_header("X-upsert"),
+                          req.get_header("Content-type")),
+                         ("POST", b"x", "false", "application/pdf"))
+        self.assertTrue(req.full_url.endswith("/a%20b.pdf"))
+
+    def test_recusa_com_o_mesmo_conteudo_e_sucesso_e_com_outro_nao(self):
+        def recusa():
+            raise OSError("ja existe")
+
+        self.assertTrue(self._roda(recusa, no_bucket=b"x")[0])
+        self.assertFalse(self._roda(recusa, no_bucket=b"outro")[0])
+        self.assertFalse(self._roda(recusa, no_bucket=None)[0])
 
 
 class UltimaEscritaTest(unittest.TestCase):
