@@ -7,6 +7,10 @@
 > 🔴 **Contador que o comando responde melhor NÃO se escreve aqui.** Antes de anotar um número,
 > pergunte se existe comando que o produz — se existir, anote o comando, não o número.
 >
+> 🔴 **Estado do git também não se escreve aqui** (commit, PR, merge, CI): este arquivo viaja
+> no próprio commit, então a frase nasce certa e fica falsa no merge. Escreva o que **valerá no
+> `main`** e deixe o resto para os comandos abaixo. Guarda: `tests/test_doc_links.py`.
+>
 > **Atualizado em:** 2026-11-28
 
 ---
@@ -19,6 +23,8 @@
 | Qual o número da próxima? | a última + 1 — **nunca reserve número com antecedência** (lição da Onda 5: 109/110/111 foram reservados e consumidos por outro trabalho) |
 | Quantos arquivos no manifesto de deploy? | `py -3 -c "import json;print(len(json.load(open('scheduler/deploy-manifest.json'))['files']))"` (os arquivos ficam na chave `files`; o `.length` do JSON inteiro devolve `undefined`) |
 | Produção está em paridade? | `py -3 scheduler\check_deploy_parity.py` **na máquina de produção** (exit 1 em divergência) |
+| O que ainda não está no `main`? | `git status --short` · `git log origin/main..HEAD --oneline` |
+| Há PR aberto, e os checks passaram? | `gh pr list` · `gh pr checks <n>` |
 | Qual o total da suíte? | `npm test` (Node) · `py -3 -m pytest tests/ -q` (Python) — medir com `--maxWorkers=1` no `frontend-vite` |
 
 ---
@@ -51,8 +57,8 @@ Procedimento completo na skill **`deploy-producao`**. Histórico de cada deploy:
 
 | Item | Estado |
 |---|---|
-| Último deploy | **2026-11-28 (3º)** — Fechamento dos achados do review: envio de anexo mais resistente e arrecadação depois de número longo. Arquivos: `febraban.py` + `extract_pdf.py` + `read_emails.py` + `deploy-manifest.json`. Detalhe em [docs/deploy/historico-deploys.md](docs/deploy/historico-deploys.md) |
-| Paridade verificada | ✅ **em produção** (2026-11-28, 8ª cópia): **34/34** e SHA-256 idêntico ao do DEV · ✅ execução de 28/11 16:15 com exit 0 e 1 conta gravada pelo corpo · ✅ primeiro anexo enviado pela versão nova às 16:25 (conta 2768, objeto conferido no bucket; conta confirmada como correta pelo Ricardo) · ⏳ nome ocupado e objeto reaproveitado sem uso em produção · ⏳ commit/PR pendente · ✅ **9ª cópia** (`supabase_log.py`, só remove importação sem uso, + `deploy-manifest.json`) feita pelo Ricardo em 2026-11-28, com paridade 34/34 na tela; hash não conferido · ⏳ e2e de acessibilidade das rotas protegidas sem execução aprovada (local falhou no login; senha do usuário alterada depois — conferir no CI do PR) |
+| Último deploy | **2026-11-28** — 8ª cópia (fechamento dos achados do review: `febraban.py` + `extract_pdf.py` + `read_emails.py` + `deploy-manifest.json`) e 9ª (`supabase_log.py`, só remove importação sem uso, + `deploy-manifest.json`). Detalhe em [docs/deploy/historico-deploys.md](docs/deploy/historico-deploys.md) |
+| Paridade verificada | ✅ **em produção** (2026-11-28): **34/34** na 8ª cópia, com SHA-256 idêntico ao do DEV, e na 9ª (hash não conferido) · ✅ execução de 28/11 16:15 com exit 0 e 1 conta gravada pelo corpo · ✅ primeiro anexo enviado pela versão nova às 16:25 (conta 2768, objeto conferido no bucket; conta confirmada como correta pelo Ricardo) · ✅ axe em navegador aprovado no CI (PR #274) · ⏳ nome ocupado e objeto reaproveitado sem uso em produção |
 | Tarefas agendadas | 5 ativas — Email Reader (5 min) · Cobrança (10:00) · Backup (02:00) · Baixa (08:00) · Gatilhos Roadmap (dia 1, 07:00) |
 
 ⏳ **Fila do Email Reader parada por um anexo (18–21/11) — corrigida e em produção desde
@@ -83,7 +89,7 @@ DEV (contas 2643 e 2644). Caso e medições:
   reprovaria o CI). **Decisões pendentes:** (1) marca-d'água além do piso de 15 dias é descartada
   sem log — só logar, ou limitá-la ao piso; (2) três testes que prometem mais do que observam (fuso
   na purga, carência do alerta, `EMAIL_KEYWORDS`); (3) conferir a frase "parada só do Vision passa
-  na sonda". Nenhuma bloqueia o commit.
+  na sonda".
 
 ⏳ **Não exercitado em produção ainda:** a captura **automática** de conteúdo de CT-e a partir
 de um e-mail novo (Onda 5). O backfill cobriu o acervo e o fluxo tem teste; falta chegar a
@@ -105,15 +111,15 @@ próxima fatura agregada (são semanais). Conferir com
 
 | Item | Estado | Gatilho de reabertura |
 |---|---|---|
-| Contingência por regex gravava valor errado (conta 2678) — removida; correções de `.docx`, data presumida e reprocessadores (2026-11-25 a 27) | ✅ **corrigido no código** · ✅ **em produção (2026-11-27, 5ª cópia)**, paridade 34/34 e hash conferido · ⏳ **commit/PR pendente** (produção à frente do repositório remoto) · ⏳ falta caso real de falha de leitura | Reabre se `/erros` acumular `extracao_falhou` com "Leitura do texto pelo modelo falhou". Review: [docs/review/2026-11-27-Features-max.md](docs/review/2026-11-27-Features-max.md) |
-| Vencimento e credor no registro do Vision + limpeza de `/erros` nos reprocessadores (2026-11-28) | **corrigido no código** · ✅ **em produção (2026-11-28, 6ª cópia)** · ⏳ commit/PR pendente | Guia com vencimento anterior à data-limite impressa. Review: [docs/review/2026-11-28-Features-max.md](docs/review/2026-11-28-Features-max.md) |
-| E-mail ignorado pela conversa da cobrança listava anexo nunca publicado, e a janela de leitura gerava alerta toda madrugada (2026-11-28) | **corrigido no código** · ✅ **em produção (2026-11-28, 7ª cópia)** · histórico (33 e-mails, 36 nomes) **corrigido pela migration 155** · ⏳ commit/PR pendente (código e migration já aplicada) | Botão de anexo que não abre em `/emails`; WARNING sem causa no log |
+| Contingência por regex gravava valor errado (conta 2678) — removida; correções de `.docx`, data presumida e reprocessadores (2026-11-25 a 27) | ✅ **corrigido no código** · ✅ **em produção (2026-11-27, 5ª cópia)**, paridade 34/34 e hash conferido · ✅ no `main` (PR #274) · ⏳ falta caso real de falha de leitura | Reabre se `/erros` acumular `extracao_falhou` com "Leitura do texto pelo modelo falhou". Review: [docs/review/2026-11-27-Features-max.md](docs/review/2026-11-27-Features-max.md) |
+| Vencimento e credor no registro do Vision + limpeza de `/erros` nos reprocessadores (2026-11-28) | **corrigido no código** · ✅ **em produção (2026-11-28, 6ª cópia)** · ✅ no `main` (PR #274) | Guia com vencimento anterior à data-limite impressa. Review: [docs/review/2026-11-28-Features-max.md](docs/review/2026-11-28-Features-max.md) |
+| E-mail ignorado pela conversa da cobrança listava anexo nunca publicado, e a janela de leitura gerava alerta toda madrugada (2026-11-28) | **corrigido no código** · ✅ **em produção (2026-11-28, 7ª cópia)** · histórico (33 e-mails, 36 nomes) **corrigido pela migration 155** · ✅ no `main` (PR #274) | Botão de anexo que não abre em `/emails`; WARNING sem causa no log |
 | Execução do Email Reader das 02:15 de 28/11 levou 75 s (mediana 5 s) | **causa localizada, origem não** (2026-11-28): o tempo é gasto na própria gravação das linhas de log em disco — linhas consecutivas sem trabalho entre si saíram a cada 0,5–2 s (múltiplos de ~505 ms), 52 linhas em 70,9 s contra ~1,25 s nas execuções de 02:00 a 02:10; código, IMAP, Supabase e Claude descartados. O que travou a escrita na máquina (disco, antivírus, outro processo) não é visível pelo DEV; 1 ocorrência | Repetição, ou execução perto de 5 min: olhar disco e varredura de antivírus da máquina de produção no horário |
-| Upload de anexo sobrescrevia objeto de mesmo nome no bucket (2026-11-28) | **corrigido no código** · ✅ **em produção (2026-11-28)** · ✅ **medido em 2026-11-28** (linha abaixo) · ⏳ commit/PR pendente | Conta exibindo anexo de outro documento |
-| Anexos e registros fiscais apontando para o documento errado (medição de 2026-11-28) | ✅ **contas 521, 2373 e 1591 corrigidas pela migration 156** (aplicada em 2026-11-28; anexos conferidos depois) · ⏳ registros fiscais 1449 e 1450 apontam para objeto ausente, sem cópia no DEV nem em outro PDF (busca das duas chaves em 2.431 PDFs do bucket, 1 sem leitura, e 262 do cache) — procurar no backup da produção · ✅ os 43 vínculos antigos sem texto ou sem evidência foram conferidos (42 visualmente, a conta 396 por valor e código de barras): nenhum documento trocado; a conta 343 grava R$ 104,12 e a notificação imprime R$ 104,13 (não alterada) · ⏳ commit/PR pendente (migration já aplicada) | Conta exibindo anexo de outro documento |
-| Fechamento dos achados do review max de 28/11 (2º passe): leitura da recusa de envio, objeto reaproveitado × carência da purga, bucket da guarda de erros, status nulo no `reprocess_message` | ✅ **corrigido no código** · ✅ leitor e extração **em produção (8ª cópia)**; purga e reprocessadores rodam só no DEV · ✅ janela entre a reconferência da purga e o DELETE **fechada** (2026-11-28: 2ª conferência depois do DELETE, com restauração) · ⏳ commit/PR pendente | Conta sem anexo depois de uma purga. Review: [docs/review/2026-11-28-Features-max-2.md](docs/review/2026-11-28-Features-max-2.md) |
-| Falha de leitura depois do DELETE da purga fora de `RestError` não restaurava o lote (review de 28/11, 3º passe) | ✅ **corrigido no código** (2026-11-28; roda só no DEV, sem cópia para produção) · reproduzido por execução, sem ocorrência em uso · ⏳ commit/PR pendente | Conta sem anexo depois de uma purga. Review: [docs/review/2026-11-28-Features-max-3.md](docs/review/2026-11-28-Features-max-3.md) |
-| `/emails` separava `attachment_names` por vírgula, e o leitor junta com barra vertical (achado em 2026-11-28) | ✅ **corrigido no código** (2026-11-28) · ⏳ vai ao ar com o merge (Vercel) | E-mail com vários anexos mostrando um botão só |
+| Upload de anexo sobrescrevia objeto de mesmo nome no bucket (2026-11-28) | **corrigido no código** · ✅ **em produção (2026-11-28)** · ✅ **medido em 2026-11-28** (linha abaixo) · ✅ no `main` (PR #274) | Conta exibindo anexo de outro documento |
+| Anexos e registros fiscais apontando para o documento errado (medição de 2026-11-28) | ✅ **contas 521, 2373 e 1591 corrigidas pela migration 156** (aplicada em 2026-11-28; anexos conferidos depois) · ⏳ registros fiscais 1449 e 1450 apontam para objeto ausente, sem cópia no DEV nem em outro PDF (busca das duas chaves em 2.431 PDFs do bucket, 1 sem leitura, e 262 do cache) — procurar no backup da produção · ✅ os 43 vínculos antigos sem texto ou sem evidência foram conferidos (42 visualmente, a conta 396 por valor e código de barras): nenhum documento trocado; a conta 343 grava R$ 104,12 e a notificação imprime R$ 104,13 (não alterada) · ✅ no `main` (PR #274) | Conta exibindo anexo de outro documento |
+| Fechamento dos achados do review max de 28/11 (2º passe): leitura da recusa de envio, objeto reaproveitado × carência da purga, bucket da guarda de erros, status nulo no `reprocess_message` | ✅ **corrigido no código** · ✅ leitor e extração **em produção (8ª cópia)**; purga e reprocessadores rodam só no DEV · ✅ janela entre a reconferência da purga e o DELETE **fechada** (2026-11-28: 2ª conferência depois do DELETE, com restauração) · ✅ no `main` (PR #274) | Conta sem anexo depois de uma purga. Review: [docs/review/2026-11-28-Features-max-2.md](docs/review/2026-11-28-Features-max-2.md) |
+| Falha de leitura depois do DELETE da purga fora de `RestError` não restaurava o lote (review de 28/11, 3º passe) | ✅ **corrigido no código** (2026-11-28; roda só no DEV, sem cópia para produção) · reproduzido por execução, sem ocorrência em uso · ✅ no `main` (PR #274) | Conta sem anexo depois de uma purga. Review: [docs/review/2026-11-28-Features-max-3.md](docs/review/2026-11-28-Features-max-3.md) |
+| `/emails` separava `attachment_names` por vírgula, e o leitor junta com barra vertical (achado em 2026-11-28) | ✅ **corrigido** (2026-11-28) · ✅ **no ar** (PR #274, deploy da Vercel com sucesso) | E-mail com vários anexos mostrando um botão só |
 | `varredura_historica.py` considerava o mesmo anexo por tamanho igual (2026-11-28) | ✅ **corrigido no código** (compara os bytes); ✅ **registro fiscal medido em 2026-11-28**: 1.494 de 1.496 linhas têm a chave no próprio PDF; nenhuma aponta para outro documento | Nova varredura histórica |
 | Linha de arrecadação não detectada após sequência longa de dígitos (2026-11-27) | ✅ **corrigido no código** (2026-11-28, exige os cinco DVs) · ✅ **em produção (2026-11-28, 8ª cópia)** · medido em 249 PDFs do cache, sem mudança de resultado | Guia real não virar conta, ou pagável falso em tabela numérica |
 | `retry_extraction.py`: link que falhou deixava o conjunto parecer completo, arquivo local divergente ou conjunto parcial era extraído e a leitura de erros não paginava (2026-11-27/28) | ✅ **corrigido no código** (só no DEV; o script não vai para produção) | Conta criada sob o Message-ID de outro documento |
@@ -134,7 +140,7 @@ próxima fatura agregada (são semanais). Conferir com
 | Risco residual do Vision: a data-limite **transcrita pelo modelo** entrava sem contraprova | ✅ **RESOLVIDO em 2026-08-20** (2ª rodada) | Sobrava a assimetria: o **valor** cruzava com o documento e a **data** era validada só na FORMA. Reproduzido antes de corrigir — `payment_deadline` de **2126** gravava conta que **nunca vence** (invisível em KPI, aging e cobrança); **2016**, nascida vencida há dez anos. Agora `arrecadacao_deadline_refuted` cruza com o vencimento que o modelo leu do **mesmo documento** (teto **180 dias** × folga real medida de **0–3**), em **duas direções**, **opt-in pela procedência** (a data do TEXTO é determinística e entra sem cruzamento) e com referência **por item** (carnê). `_iso_date` deixou de aceitar dígito a mais depois da data. **Medição do acervo:** 988 contas, **0** com `due_date` a mais de 180 dias da extração; guias por Vision entre **−11 e +16 dias** — classe nunca ocorrida, guarda preventiva. Suíte **1608** (+14), **8 mutantes** vermelhos |
 | Fallback 3 de fornecedor (por NOME do bloco encaminhado) morto no caminho de PDF | **achado, não corrigido** | lê `payload['email_body_excerpt']`, que o caminho de anexo nunca povoa. Não revivido de propósito: desemboca em `resolve_supplier`, que **cria** fornecedor |
 | 8 guias JUCE antigas sem texto extraível | **não reclassificadas** | são escaneadas/`.docx` e já estão pagas; provar o acrônimo exigiria leitura por Vision (custo de API). As legíveis foram conferidas e **nenhuma era DAR/DARE** |
-| Empresa pagadora LE BLANC (`sk_company = 4`) | ✅ **pipeline em produção (2026-09-11)** · chat de IA aguardando PR | migration 135 aplicada; falta o `tools.ts`/`gateway.ts` (filtro pela empresa 4) ir ao Vercel via PR para `main`. Detalhe em [docs/knowledge/pipeline-extracao.md](docs/knowledge/pipeline-extracao.md) |
+| Empresa pagadora LE BLANC (`sk_company = 4`) | ✅ **pipeline em produção (2026-09-11)** · ✅ chat de IA no `main` | migration 135 aplicada; o filtro pela empresa 4 no chat está no `main` (commit `44162d0`). Detalhe em [docs/knowledge/pipeline-extracao.md](docs/knowledge/pipeline-extracao.md) |
 | TanStack Query em `Consulta`/`Emails` | **rollout pendente** | padrão já aplicado em `SuppliersPage` |
 | Fornecedor = razão social da pagadora + lembrete de vencimento (Leadster, 2026-09-14) | ✅ **pipeline em produção (2026-09-14)** · dados ✅ (migrations 136 e 137 aplicadas) | paridade ✅ 32/32; 1º sinal no dado: conta 1474 confirmada pelo lembrete de ~17/09. Residuais aceitos: assunto com texto ANTES da razão social ("Confirmação de Títulos TEXTIL…", conta 160) não é pego pela guarda exata; entre a fatura sem data e o 1º lembrete a conta aparece `vencido`. Detalhe em [docs/knowledge/pipeline-extracao.md](docs/knowledge/pipeline-extracao.md) |
 | Falha da RPC de fornecedor caía no pagador (SINDMESTRES, contas 895/1396 — 2026-09-15) | dados ✅ (migrations 138 e 139 aplicadas) · ✅ **pipeline em produção (2026-09-15)** | paridade ✅ 32/32 e validação `rpc_falha: True`. Sinal no dado: uma falha da RPC aparece em `/erros` como `db_erro` "Falha ao resolver fornecedor — … — RPC de fornecedor falhou: …", nunca como conta sob a OTIMOTEX. Detalhe em [docs/knowledge/pipeline-extracao.md](docs/knowledge/pipeline-extracao.md) |
@@ -185,11 +191,9 @@ A supressão durável é o `sonar-project.properties` versionado.
 
 ---
 
-## Snapshot da suíte (informativo — derive antes de citar)
+## Suíte
 
-Node, medido em **2026-08-17**: **1.583** (frontend-vite 908 em 146 arquivos · api-backend 620 ·
-packages/shared 53 · portal-next 2). Python, medido em **2026-11-24**: **2.321**
-(`py -3 -m pytest tests/ -q`; eram 1.486 em 2026-08-17).
+O total se deriva (tabela do topo).
 
 🔴 **Ao fechar uma onda, cite o INCREMENTO, não o total** — o incremento é propriedade da onda e
 não envelhece; o total muda a cada PR. Meça contra o commit anterior num `git worktree` isolado.

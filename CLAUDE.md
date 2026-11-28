@@ -46,7 +46,8 @@ invariante** — o que alguém quebraria amanhã sem perceber. Tudo mais tem end
 🔴 **Contador que um comando responde melhor NÃO se escreve aqui.** Número da próxima migration,
 total da suíte e entradas do manifesto se **derivam** (`ls supabase/migrations | tail -1`,
 `npm test`, `len(deploy-manifest.json)`). Aqui fica a **regra de leitura do estado**, nunca o
-estado — há guarda de teste travando isso.
+estado — há guarda de teste travando isso. 🔴 Nem o `progress.md` registra estado do **git**
+(commit, PR, merge, CI): o texto viaja no commit e envelhece no merge (guarda no mesmo teste).
 
 `tests/test_doc_links.py` garante que nenhum ponteiro daqui aponte para arquivo inexistente, que
 nenhum extraído fique órfão e que este arquivo não estoure o teto de linhas.
