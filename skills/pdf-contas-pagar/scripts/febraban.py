@@ -159,21 +159,38 @@ def arrecadacao_dv_refuted(barcode) -> bool:
     if d is None or d[2] not in ("6", "7", "8", "9"):
         return False                    # nao ha o que refutar
     corpo = d[:3] + d[4:]               # tudo menos o proprio DV (posicao 4)
-    if d[2] in _ARRECADACAO_MOD11:
+    return _arrecadacao_check_digit(corpo, d[2] in _ARRECADACAO_MOD11) != int(d[3])
+
+
+def _arrecadacao_check_digit(corpo: str, mod11: bool) -> int:
+    """DV de arrecadacao (modulo 10 ou 11) — o mesmo calculo do DV geral e do de cada bloco."""
+    if mod11:
         soma, peso = 0, 2
         for ch in reversed(corpo):
             soma += int(ch) * peso
             peso = 2 if peso == 9 else peso + 1
         resto = soma % 11
-        dv = 0 if resto in (0, 1) else 11 - resto
-    else:                               # modulo 10
-        soma, peso = 0, 2
-        for ch in reversed(corpo):
-            prod = int(ch) * peso
-            soma += prod if prod < 10 else prod - 9
-            peso = 1 if peso == 2 else 2
-        dv = (10 - soma % 10) % 10
-    return dv != int(d[3])
+        return 0 if resto in (0, 1) else 11 - resto
+    soma, peso = 0, 2
+    for ch in reversed(corpo):
+        prod = int(ch) * peso
+        soma += prod if prod < 10 else prod - 9
+        peso = 1 if peso == 2 else 2
+    return (10 - soma % 10) % 10
+
+
+def arrecadacao_line_is_consistent(line) -> bool:
+    """Linha digitavel de 48 com os QUATRO DVs de bloco e o DV geral conferindo.
+
+    Prova forte, exigida de quem procura a linha em posicoes alternativas de um texto numerico:
+    sem ela, uma tabela de valores produz pagavel falso."""
+    d = re.sub(r"\D", "", str(line or ""))
+    if len(d) != 48 or d[0] != "8" or d[2] not in ("6", "7", "8", "9"):
+        return False
+    mod11 = d[2] in _ARRECADACAO_MOD11
+    blocos = (d[i:i + 12] for i in range(0, 48, 12))
+    return (all(_arrecadacao_check_digit(b[:11], mod11) == int(b[11]) for b in blocos)
+            and not arrecadacao_dv_refuted(d))
 
 
 def amount_from_arrecadacao(barcode) -> "float | None":
@@ -241,20 +258,23 @@ def arrecadacao_value_refuted(barcode, amount) -> bool:
     return bc_amount / doc_amount >= _ARRECADACAO_OCR_SHIFT_RATIO
 
 
-def extract_barcode(text):
-    # Prefere o padrao estruturado da linha digitavel (mais preciso)
-    ld = extract_linha_digitavel(text)
-    if ld:
-        # Captura ESTRUTURADA (5 campos FEBRABAN) — procedencia confiavel.
-        return normalize_barcode_allow_misread(ld)
-    # Fallback FROUXO: janela de digitos SEM ancora de rotulo — num PDF cheio de tabelas
-    # numericas ela cola numeros nao relacionados. Por isso valida o DV (strict): aqui,
-    # ao contrario do caminho estruturado acima, um DV que nao fecha significa "isto nao
-    # e um codigo de barras", nao "o OCR leu errado".
-    m = re.search(r"[\d\s\.]{47,60}", text)
-    if m:
-        return normalize_barcode(re.sub(r"\D", "", m.group()))
-    return None
+# Distancia maxima entre os 4 primeiros campos e o bloco fator+valor numa linha quebrada.
+_BROKEN_LINE_GAP = 80
+
+
+def _best_broken_line(head: str, blocks: list) -> str:
+    """Linha digitavel QUEBRADA: qual bloco de 14 digitos completa os 4 primeiros campos?
+
+    O ruido do meio pode ter 14 digitos proprios (CNPJ sem mascara). Vence o bloco cujo
+    codigo fecha o DV geral e, entre eles, o de valor dentro da faixa plausivel; empate
+    fica com o PRIMEIRO. Nunca devolve None: sem bloco que feche, quem julga o codigo sao as
+    barreiras a jusante, e a pagina continua reconhecida como pagavel."""
+    def rank(block):
+        barcode = normalize_barcode_allow_misread(head + block)
+        plausible = amount_from_barcode(barcode) is not None or int(block[4:]) == 0
+        return (not barcode_dv_refuted(barcode), plausible)
+
+    return head + max(blocks, key=rank)
 
 
 def extract_linha_digitavel(text):
@@ -291,13 +311,16 @@ def extract_linha_digitavel(text):
     # Padrao 4: linha digitavel QUEBRADA em linhas — o nome do banco ("ITAU 341-7") ou outro
     # ruido se intercala entre os 4 primeiros campos e o campo final de 14 digitos (fator+valor).
     # Ex. (carne HYOSUNG): "34191.09099 11249.463834 38053.630000 1" / "ITAU 341-7" / "10510000356008".
-    # Captura SO as duas partes (grupos 1 e 2) e junta — o ruido do meio (com digitos) NAO entra.
-    # re.DOTALL p/ cruzar linhas; janela curta + \b\d{14}\b pega o 1o bloco isolado de 14 digitos.
-    m = re.search(
-        r"(\d{5}[. ]\d{5}\s+\d{5}[. ]\d{6}\s+\d{5}[. ]\d{6}\s+\d)\b.{0,80}?\b(\d{14})\b",
-        text, re.DOTALL)
-    if m:
-        return re.sub(r"\D", "", m.group(1) + m.group(2))
+    # Captura SO as duas partes e junta — o ruido do meio (com digitos) NAO entra.
+    # Janela curta; entre os blocos isolados de 14 digitos dela, ver `_best_broken_line`.
+    for m in re.finditer(
+            r"\d{5}[. ]\d{5}\s+\d{5}[. ]\d{6}\s+\d{5}[. ]\d{6}\s+\d\b", text):
+        head = re.sub(r"\D", "", m.group())
+        tail = text[m.end():m.end() + _BROKEN_LINE_GAP + 15]
+        blocks = [b.group() for b in re.finditer(r"\b\d{14}\b", tail)
+                  if b.start() <= _BROKEN_LINE_GAP]
+        if blocks:
+            return _best_broken_line(head, blocks)
 
     # Padrao 5: separador ENTRE os campos tambem por PONTO (sem espaco nenhum) —
     # forma usada por e-mails HTML de fatura, em que a linha digitavel e um unico
@@ -719,6 +742,6 @@ def is_boleto_barcode(barcode) -> bool:
         # inclusive a colada por captura frouxa, ou um numero longo de tabela — seria
         # tratada como pagavel. A regra vive nos dois pontos porque esta funcao tambem
         # julga texto CRU, que nao passou por normalize_barcode
-        # (ex.: _text_has_arrecadacao_barcode, na deteccao de pagina pagavel).
+        # (ex.: _text_arrecadacao_barcode, na deteccao de pagina pagavel).
         return d.startswith("8")
     return len(d) == 44 and d[3] == "9" and d[:3] != "000"

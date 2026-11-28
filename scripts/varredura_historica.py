@@ -82,7 +82,7 @@ from supabase_rest import (  # noqa: E402
     RestError,
     rest_get,
     rest_write,
-    storage_list,
+    storage_download, storage_list,
     storage_upload,
 )
 
@@ -129,6 +129,14 @@ def _storage_list(com_metadata: bool = False):
     return storage_list(BASE, HEADERS, BUCKET, com_metadata)
 
 
+def _baixar_objeto(chave: str) -> "bytes | None":
+    """Bytes do objeto, ou None quando nao ha como ler (com o motivo no log)."""
+    estado, dados, detalhe = storage_download(BASE, HEADERS, BUCKET, chave)
+    if estado == "erro":
+        log.warning(f"    download {_sem_quebra(chave)}: {_sem_quebra(detalhe)}")
+    return dados
+
+
 # =============================================================================================
 # FUNCOES PURAS — sem rede, sem IMAP, sem disco. Sao elas que os testes cobrem de verdade.
 # =============================================================================================
@@ -172,8 +180,9 @@ def _document_parts(msg) -> list:
 
 
 def storage_key_for(sender_email: str, subject: str, received_at: str, filename: str,
-                    ext: str, payload: bytes, objetos: dict) -> tuple:
-    """Chave do objeto no bucket. Devolve `(chave, precisa_subir)`. PURA e DETERMINISTICA.
+                    ext: str, payload: bytes, objetos: dict, *, ler) -> tuple:
+    """Chave do objeto no bucket. Devolve `(chave, precisa_subir)`. DETERMINISTICA; a unica I/O
+    e `ler(chave) -> bytes | None`, injetada.
 
     A base e IDENTICA a que o reader produz (`{remetente20}_{assunto30}_{AAAAMMDD}_{arquivo20}`),
     preservando o prefixo que `purge_orphan_attachments` e o `_provenance_index` do backfill
@@ -184,8 +193,9 @@ def storage_key_for(sender_email: str, subject: str, received_at: str, filename:
     — o que importa e o BUCKET. E o HTTP 409 do upload tampouco resolve: ele diz "ja existe uma
     chave assim", nunca "e o mesmo arquivo". Entao:
       - nome livre                      -> sobe com a base;
-      - nome ocupado, TAMANHO IGUAL     -> e o mesmo anexo, ja esta la: reusa e NAO sobe;
-      - nome ocupado, tamanho diferente -> sufixo `_{sha1[:8]}` do conteudo.
+      - nome ocupado, MESMOS BYTES      -> e o mesmo anexo, ja esta la: reusa e NAO sobe;
+      - nome ocupado, outro conteudo (ou ilegivel) -> sufixo `_{sha1[:8]}` do conteudo.
+    O tamanho so descarta cedo: dois documentos diferentes podem ter o mesmo.
     O sufixo vem do CONTEUDO (nao de um contador), entao retomar apos uma queda gera a MESMA
     chave — e dois anexos distintos nunca colidem.
     """
@@ -197,9 +207,10 @@ def storage_key_for(sender_email: str, subject: str, received_at: str, filename:
 
     def _mesmo_conteudo(chave: str) -> bool:
         try:
-            return int((objetos.get(chave) or {}).get("size", -1)) == len(payload)
+            mesmo_tamanho = int((objetos.get(chave) or {}).get("size", -1)) == len(payload)
         except (TypeError, ValueError):
             return False
+        return mesmo_tamanho and ler(chave) == payload
 
     base = f"{stem}{ext}"
     if base not in objetos:
@@ -675,7 +686,8 @@ def _processar_mensagem(estado: dict, uid, raw: bytes, meta) -> bool:
 
         chave_obj, precisa_subir = storage_key_for(
             ctx["sender_email"], ctx["subject"], ctx["received_at"],
-            anexo["filename"], anexo["ext"], anexo["payload"], estado["objetos"])
+            anexo["filename"], anexo["ext"], anexo["payload"], estado["objetos"],
+            ler=_baixar_objeto)
 
         if estado["dry_run"]:
             tally["objetos_a_subir"] += int(precisa_subir)

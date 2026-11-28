@@ -14,6 +14,10 @@ Dois modos:
    deduplicação ignorar contas já gravadas; limpa os erros antigos só após o
    reprocessamento (se a API cair, o log de erro é preservado).
 
+Nos dois modos o e-mail é PULADO, sem extrair nada, quando falta algum anexo
+registrado no disco local ou quando um arquivo difere do Storage: nesses casos use
+reprocess_message.py, que baixa de novo do IMAP.
+
 Uso:
     py -3 scripts/retry_extraction.py                  # pendentes (status pendente)
     py -3 scripts/retry_extraction.py --dry-run        # lista pendentes sem extrair
@@ -21,7 +25,7 @@ Uso:
     py -3 scripts/retry_extraction.py --from-errors --dry-run
 """
 
-import os, sys, json, argparse, logging, urllib.request, urllib.parse, urllib.error
+import sys, json, argparse, logging, urllib.request, urllib.parse, urllib.error
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -30,8 +34,12 @@ load_dotenv(BASE_DIR / ".env")
 
 sys.path.insert(0, str(BASE_DIR / "skills" / "email-reader" / "scripts"))
 from read_emails import (
-    SupabaseControl, extract_and_store_accounts, PDF_INBOX
+    API_ERROR_TYPE, SupabaseControl, extract_and_store_accounts, is_link_download_name, PDF_INBOX
 )
+from error_log_guard import (
+    file_digest, resolved_error_ids, stored_state, tracking_error_writes,
+)
+from supabase_rest import RestError, rest_get
 
 logging.basicConfig(
     level=logging.INFO,
@@ -107,17 +115,14 @@ def resolve_pdfs(attachment_names: str | None) -> list[Path]:
 
 
 def fetch_errors(ctrl: SupabaseControl) -> list:
-    """Busca todas as linhas de email_processing_errors com contexto do e-mail."""
+    """TODAS as linhas de email_processing_errors (paginado: o PostgREST corta em 1000)."""
     try:
-        req = urllib.request.Request(
-            f"{ctrl.base}/rest/v1/email_processing_errors"
-            "?select=id,gmail_message_id,sender_name,sender_email,subject,"
-            "received_at,source_file,error_type&order=gmail_message_id",
-            headers=ctrl.headers,
-        )
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.loads(r.read())
-    except Exception:
+        return rest_get(
+            ctrl.base, ctrl.headers,
+            "email_processing_errors?select=id,gmail_message_id,sender_name,sender_email,"
+            "subject,received_at,source_file,error_type",
+            order="gmail_message_id.asc,id.asc")
+    except RestError:
         log.exception("Erro ao buscar email_processing_errors")
         return []
 
@@ -158,27 +163,62 @@ def delete_errors_by_ids(ctrl: SupabaseControl, ids: list) -> bool:
 
 
 def _group_errors_by_message(errors: list) -> dict:
-    """Agrupa linhas de erro por gmail_message_id (ids + contexto + source_files)."""
+    """Agrupa linhas de erro por gmail_message_id (linhas + contexto)."""
     groups: dict[str, dict] = {}
     for e in errors:
         mid = e.get("gmail_message_id")
         if not mid:
             continue
-        g = groups.setdefault(mid, {"ids": [], "ctx": e, "source_files": []})
-        g["ids"].append(e["id"])
-        if e.get("source_file"):
-            g["source_files"].append(e["source_file"])
+        groups.setdefault(mid, {"rows": [], "ctx": e})["rows"].append(e)
     return groups
 
 
-def _resolve_email_pdfs(ec: dict | None, g: dict) -> list[Path]:
-    """Conjunto completo de PDFs do e-mail (attachment_names) ou, em fallback,
-    os source_files das proprias linhas de erro."""
-    pdfs = resolve_pdfs(ec.get("attachment_names")) if ec else []
-    if pdfs:
-        return pdfs
-    return [PDF_INBOX / sf for sf in dict.fromkeys(g["source_files"])
-            if (PDF_INBOX / sf).exists()]
+def _complete_set(attachment_names: "str | None") -> list:
+    """Os arquivos locais de TODOS os anexos registrados; vazio se faltar algum.
+
+    🔴 Conjunto parcial nao se extrai: o sufixo #N e posicional, e o arquivo que sobra tomaria
+    o lugar (e a conta) do que falta."""
+    expected = [n for n in str(attachment_names or "").split("|") if n.strip()]
+    pdfs = resolve_pdfs(attachment_names)
+    return pdfs if pdfs and len(pdfs) == len(expected) else []
+
+
+def _all_attachments_found(ec: "dict | None", reprocessed: set) -> bool:
+    """O conjunto lido agora cobre TODOS os anexos do e-mail?
+
+    Sem linha em email_control (ou sem nomes) nao ha como saber — conta como incompleto. Com
+    anexo vindo de LINK tambem: o link que falhou nao consta na lista."""
+    expected = {n.strip() for n in str((ec or {}).get("attachment_names") or "").split("|")}
+    expected.discard("")
+    if any(is_link_download_name(n) for n in expected):
+        return False
+    return bool(expected) and expected <= reprocessed
+
+
+def _check_against_storage(ctrl: SupabaseControl, pdfs: list) -> tuple:
+    """Compara os arquivos locais com o Storage: `(verificados, bloqueados)`.
+
+    Verificado = mesmo conteudo do anexo lido antes. Bloqueado = o bucket tem OUTRO conteudo
+    com esse nome, ou nao da para conferir: o arquivo local pode ser outro documento, e
+    extrai-lo criaria conta sob o Message-ID errado. Objeto AUSENTE nao bloqueia (nunca foi
+    publicado) nem verifica."""
+    verified, blocked = set(), []
+    for p in pdfs:
+        state, digest = stored_state(ctrl, p.name)
+        if state == "ausente":
+            continue
+        if state == "ok" and digest == file_digest(p):
+            verified.add(p.name)
+        else:
+            blocked.append(p.name)
+    return verified, blocked
+
+
+def _log_blocked(blocked: list) -> None:
+    # O e-mail INTEIRO e pulado: tirar so um arquivo deslocaria o sufixo posicional #N, e o
+    # upsert gravaria um documento por cima da conta de outro.
+    log.warning(f"  Arquivo local difere do Storage ou não pôde ser conferido: {blocked} — "
+                "e-mail pulado, erros preservados")
 
 
 def _reprocess_one(ctrl: SupabaseControl, mid: str, g: dict, dry_run: bool) -> str:
@@ -187,13 +227,20 @@ def _reprocess_one(ctrl: SupabaseControl, mid: str, g: dict, dry_run: bool) -> s
     log.info(f"\n[{mid[:30]}] {(ctx.get('subject') or '')[:60]}")
 
     ec = fetch_email_control_row(ctrl, mid)
-    pdfs = _resolve_email_pdfs(ec, g)
+    pdfs = _complete_set((ec or {}).get("attachment_names"))
     if not pdfs:
-        log.warning("  Nenhum PDF encontrado em pdfs_inbox — pulando")
+        log.warning("  Anexos registrados indisponíveis ou incompletos (sem linha em "
+                    "email_control, sem nomes ou arquivo ausente) — pulando; use "
+                    "reprocess_message.py")
+        return "skipped"
+
+    verified, blocked = _check_against_storage(ctrl, pdfs)  # antes: retrato da leitura anterior
+    if blocked:
+        _log_blocked(blocked)
         return "skipped"
 
     if dry_run:
-        log.info(f"  dry-run: {len(g['ids'])} erro(s) → {[p.name for p in pdfs]}")
+        log.info(f"  dry-run: {len(g['rows'])} erro(s) → {[p.name for p in pdfs]}")
         return "skipped"
 
     email_ctx = {
@@ -204,15 +251,26 @@ def _reprocess_one(ctrl: SupabaseControl, mid: str, g: dict, dry_run: bool) -> s
         "received_at":  ctx.get("received_at"),
     }
     try:
-        csvs_ok, accounts_saved, _nonpayable, _att_account = extract_and_store_accounts(
-            pdfs, mid, ctrl, email_rec=email_ctx, body_text=(ec or {}).get("body_full") or ""
-        )
+        with tracking_error_writes(ctrl) as unwritten:
+            csvs_ok, accounts_saved, _nonpayable, attachment_account = extract_and_store_accounts(
+                pdfs, mid, ctrl, email_rec=email_ctx,
+                body_text=(ec or {}).get("body_full") or ""
+            )
         if ec and csvs_ok:
             _patch_email_control(ctrl, ec["id"], pdf_extracted=True,
                                  extraction_csv=" | ".join(csvs_ok), status="extraído")
         # Falhas persistentes sao re-logadas como linhas novas; removemos as
-        # antigas (capturadas antes) para nao duplicar.
-        delete_errors_by_ids(ctrl, g["ids"])
+        # antigas (capturadas antes) para nao duplicar — salvo se alguma nova nao
+        # foi gravada: ai a antiga e o unico registro que resta.
+        if unwritten:
+            log.warning(f"  {len(unwritten)} erro(s) novo(s) não gravado(s) — antigos preservados")
+        else:
+            # E-mail inteiro resolvido: conjunto completo relido E um anexo respondeu pelo
+            # pagavel (conta nova OU duplicata de conta existente).
+            solved = _all_attachments_found(ec, verified) and attachment_account
+            delete_errors_by_ids(ctrl, resolved_error_ids(
+                g["rows"], verified, whole_email_solved=solved,
+                api_error_type=API_ERROR_TYPE))
     except Exception:
         log.exception(f"  Falha ao reprocessar {mid[:30]} — erros antigos preservados")
         return "failed"
@@ -284,9 +342,15 @@ def main():
 
         log.info(f"\n[{rec_id}] {subject}")
 
-        pdfs = resolve_pdfs(att_names)
+        pdfs = _complete_set(att_names)
         if not pdfs:
-            log.warning("  Nenhum PDF encontrado em pdfs_inbox — pulando")
+            log.warning("  Anexos incompletos em pdfs_inbox — pulando; use reprocess_message.py")
+            skipped += 1
+            continue
+
+        _verified, blocked = _check_against_storage(ctrl, pdfs)
+        if blocked:
+            _log_blocked(blocked)
             skipped += 1
             continue
 
