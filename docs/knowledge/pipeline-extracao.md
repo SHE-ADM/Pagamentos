@@ -2478,3 +2478,41 @@ R$ 279,00) e 2611 (NFS-e 00991049, R$ 31,00), ambas pagas, fornecedor ALURA, cla
 **Testes:** `tests/test_alura_fiscal.py` (executam `process_message` e o `find_account_by_document` REAL); mutantes validados, incl. o fail-closed da dedup e a guarda `pure_nfe`/`alura_handled` (reenvio com assunto "NF-e" ⇒ `duplicidade`). Review max: [docs/review/2026-11-23-Features-max.md](../review/2026-11-23-Features-max.md).
 **Deploy:** `alura_fiscal.py` é arquivo NOVO e depende de `fiscal_key.py`; sem ele a regra some
 **com aviso** (`modulo 'alura_fiscal' indisponivel`) e o e-mail volta a `ignorado`.
+
+### Guia federal com boleto de banco — retida (2026-11-30)
+
+**Caso.** A conferência de um sinal do acervo (DV geral) levou a duas guias DAS cujo código era um
+boleto Bradesco. Medido: **34 contas `das`, nenhuma com arrecadação**; 33 com boleto de banco, de
+dezenas de domínios sem relação; o mesmo "Número do Documento" em 9 contas de 9 remetentes; a 2769
+(R$ 9.761,89) em aberto, depois cancelada. Os PDFs imitam o PGDAS (CNPJ da Receita no lugar do
+contribuinte). O pipeline os aceitava, e a RPC de fornecedor anexava o e-mail do golpista aos
+cadastros "Receita Federal" (migration 157).
+
+**Regra** (`febraban.is_bank_slip_on_federal_guide`): `darf`, `das`, `gps` ou `simples nacional` com
+código de 44 dígitos de boleto bancário. Arrecadação de 44 dígitos começa em '8' e pode ter '9' na 4ª
+posição — por isso o teste explícito do '8'. DAM/DUAM, custas e guias estaduais com boleto de banco
+são legítimas e ficam fora. Aplicada ao acervo (somente leitura): 33 de 2.594 contas, todas `das`.
+O usuário escolheu **reter** (em vez de criar a conta com alerta).
+
+**O que a revisão independente achou na 1ª versão, reproduzido com dublês:** o descarte por DV no
+visual apagava o código antes de o leitor julgá-lo; boleto de honorários no corpo, com o tributo no
+assunto, era retido; dois reprocessadores marcavam `extraído` sem conta; o dry-run de corpo resolvia
+o fornecedor quando o código vinha em linha de parcela.
+Um segundo revisor achou mais duas, também reproduzidas: a guia identificada **só pelo assunto**
+era retida mas ainda contava como boleto real e descartava a fatura de mesmo valor (hoje
+`_is_held_attachment_row` é a fonte única das duas decisões); e o dry-run de corpo extraía sem o
+assunto, escapando da retenção.
+
+**Premissa revista:** as contas 607 e 1757, tratadas aqui como DAS legítimo ao definir o prazo de
+guia, têm a mesma forma. **Critério do usuário:** conta com status Pago é válida (75, 83 e a fatura
+233 da Vivo não são reabertas); os e-mails desses remetentes seguem removidos. Não há retenção para
+concessionárias. Limites da regra: skill `pipeline-extracao`.
+
+### Conteúdo do CT-e nunca gravado pelo leitor (2026-08-12 a 2026-11-30)
+
+`update_fiscal_content` filtrava `content_source=not.eq.dacte_llm`. Todo CT-e novo tem a coluna
+NULL, e `NOT (NULL = 'x')` é NULL: o PATCH casava zero linhas, `return=minimal` respondia sucesso e o
+log informava "conteudo de N CT-e gravado". O backfill de 12/08 filtrava em Python, por isso os 57
+daquele dia existiam e escondiam o defeito. **113 CT-e** ficaram sem rota, peso e frete (o parser lia
+113/113). O teste conferia o TEXTO da URL; hoje avalia o filtro com a semântica de NULL. Correção no
+leitor e backfill no mesmo dia: 171 gravações, 57 anteriores idênticos.

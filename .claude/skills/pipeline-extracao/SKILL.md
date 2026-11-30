@@ -45,6 +45,25 @@ anexo PDF  →  anexo imagem  →  anexo .docx  →  PDF por link  →  imagem i
 | **CT-e / transporte** | só o **boleto** gera conta; CT-e sem boleto ⇒ `ignorado` | `_is_boleto_barcode`, não `document_type` |
 | **NF-e / NFS-e pura** | não gera conta (`SKIP_ACCOUNT_TYPES`) | exceto **combinada com boleto** no mesmo PDF ⇒ re-rotulada `boleto` |
 | **Não-pagáveis** (baixa de recebível, assinatura, marketing) | `skipped_nonpayable` ⇒ e-mail `ignorado`, não `falha` | conservador: só com `amount<=0` **e** sem barcode |
+| **Guia federal com boleto de banco** (DAS/DARF/GPS) | **retida**: nenhuma conta, `guia_suspeita` em `/erros`, e-mail `falha` | `febraban.is_bank_slip_on_federal_guide` (44 dígitos, moeda 9, não começa em '8') |
+
+### Guia federal com boleto de banco — RETIDA (decisão do usuário, 30/11/2026)
+
+A guia federal só se recolhe por arrecadação ou PIX; com linha de banco é forte sinal de golpe.
+
+- 🔴 **A retenção vem ANTES de `_finalize_supplier`** — a RPC anexaria o remetente ao cadastro da
+  "Receita Federal" (limpeza na migration 157).
+- 🔴 **Nada a contorna depois:** sem corpo, ALURA nem lembrete; a linha suspeita não conta como boleto
+  real (não descarta a fatura vizinha); releitura de e-mail já retido não cria conta de guia federal
+  sem código; `retry_extraction`, `reprocess_link_emails` e `reprocess_body_emails` mantêm `falha`.
+- 🔴 **O extrator conserva o código mesmo com DV refutado** (`barcode_self_refuted` e
+  `_discard_dv_refuted_barcode`): apagado, o documento nasceria conta.
+- **Quem decide o tipo no anexo é o próprio documento:** um `boleto` reclassificado como DAS só pelo
+  assunto não é retido (`_UNDECIDED_DOC_TYPES` deixa o assunto decidir só sobre vazio/outro/tributo).
+  No corpo, citar honorários ou mensalidade libera (`_FEE_SLIP_HINT_RE`).
+- ⚠️ **Passa pela regra:** guia classificada como `boleto`; `tributo` visual com DV refutado; corpo
+  que cite honorários ou mensalidade; concessionárias (fora de propósito — há contas pagas assim).
+- Guia legítima retida por engano: lançar manualmente. Testes: `tests/test_suspect_federal_guide.py`.
 
 🔴 **A guarda de VALOR preserva o 2º boleto escaneado.** O descarte da fatura só vale para a linha
 sem boleto próprio **cujo valor COINCIDE** com um boleto real do e-mail. Valor **distinto** é
@@ -247,7 +266,9 @@ boleto novo nasceu pago. `cancelado` fica FORA (lembrete repetido de seguradora,
 `febraban.TAX_GUIDE_TYPES`, consultado pelos DOIS call sites). O DAS do Simples traz linha
 digitável em formato BANCÁRIO (não a arrecadação '8'), com DV e valor corretos e fator semanas
 à frente do "Pagar até"; a regra "data lida anterior ao fator = campo vizinho" gravava o prazo
-DEPOIS do legal (conta 1757: 29/09 → 22/10; conta 607). Guia lida cedo demais é paga antes;
+DEPOIS do legal (conta 1757: 29/09 → 22/10; conta 607). ⚠️ DAS **federal** com linha bancária é
+hoje RETIDO (seção "Guia federal com boleto de banco") e não chega a virar conta; a regra de data
+segue na política para as guias não federais. Guia lida cedo demais é paga antes;
 tarde demais, paga com multa. `tests/test_tax_guide_due_date.py` trava a paridade dos conjuntos.
 🔴 **O TIPO pode virar guia só DEPOIS do extrator** (acrônimo do ASSUNTO, em
 `build_financial_payload`): o extrator, vendo 'boleto', já aplicou o fator. A gravação então
@@ -509,6 +530,11 @@ outro conteúdo ⇒ nome com hash, **devolvido** pela função: todo call site u
 roda antes de qualquer extração: nenhum nome em `saved_pdfs`/`attachment_names` aponta para objeto
 de outro documento (com o Storage fora, o nome com hash fica sem publicação). Objeto idêntico
 **reaproveitado** é reenviado sem upsert quando a conta é vinculada (a purga pode tê-lo apagado).
+
+🔴 **Filtro PostgREST sobre coluna anulável: `neq`/`not.eq` EXCLUEM o NULL**, e um PATCH que casa
+zero linhas responde sucesso. O conteúdo do CT-e (`update_fiscal_content`) ficou sem gravar de 12/08
+a 30/11/2026 com o log dizendo "gravado". Hoje o filtro é `or=(content_source.is.null,…neq.…)` com
+`return=representation`, e só conta o que voltou.
 
 ## Status final do e-mail (`status_for_result`)
 

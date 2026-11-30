@@ -662,6 +662,8 @@ Invariantes que atravessam camadas:
   `??` compila, passa no lint e faz a consulta responder **200 filtrando pela coluna errada**.
 - 🔴 **`ColumnDef.size`/`minSize` são IGNORADOS sem `enableColumnManagement`** — em grid
   não-gerenciado o fix é `className: 'whitespace-nowrap'`; aumentar o `size` não tem efeito nenhum.
+- **A busca livre de `/consulta` tem dois modos exatos:** `R$ …` (valor) e `#75, #83` (ID da
+  conta, `parseAccountIdSearch`). Os demais filtros continuam valendo junto deles.
 - 🔴 **Recuperação de chunk lazy obsoleto** (`lib/chunkReload.ts` + `ErrorBoundary` raiz): deploy
   novo invalida os hashes e a rota lazy 404 — sem a rede, **tela branca**.
 - **Disparo de leitura IMAP é OCULTO em produção** (`EMAIL_READER_ENABLED`) — não há Flask na
@@ -702,6 +704,10 @@ que era cego ao resto do e-mail. Isso torna as regras **independentes da ordem**
 digitável válida (contexto **só pelo ASSUNTO** — ampliar destruiria contas existentes) · CT-e sem
 boleto ⇒ `ignorado`, não `falha` · NF-e/NFS-e pura ⇒ pulada, **exceto** combinada com boleto no
 mesmo PDF.
+
+🔴 **Guia FEDERAL (DAS/DARF/GPS) com boleto de banco é RETIDA** (`is_bank_slip_on_federal_guide`):
+sem conta, sem resolver fornecedor (a RPC gravaria o golpista no cadastro) e sem corpo/ALURA/lembrete;
+`guia_suspeita` em `/erros`, e-mail `falha`. O extrator **não descarta** esse código por DV (skill).
 
 🔴 **A guarda de VALOR preserva o 2º boleto escaneado** (valor distinto = outra dívida), **mas num
 CARNÊ o valor não discrimina nada** e ela sozinha apagava as parcelas: **6 boletos, R$ 150.552,00**.
@@ -782,21 +788,14 @@ Catálogo dos tipos e os casos que originaram cada regra:
   **barcode** (`arrecadacao_44`), nunca o `document_type` do LLM. Muda só a *procedência* da
   data: no texto sai por regex; no visual vem do campo **`payment_deadline`** do prompt — o
   modelo **transcreve**, o código decide. Texto disponível **vence** o campo do modelo.
-  🔴 **A data transcrita pelo modelo CRUZA com o vencimento que ele leu do MESMO documento**
-  (`arrecadacao_deadline_refuted`; teto de **180 dias**, contra folga real medida de **0–3**).
-  O `_iso_date` valida só a FORMA: um dígito de ANO trocado atravessa a validação inteira, e
-  `payment_deadline` de **2126** grava conta que **NUNCA vence** — invisível em KPI, aging e
-  cobrança, sem erro nenhum. **Duas direções** (ao contrário da guarda de valor: aqui a recusa
-  preserva a data do DOCUMENTO nos dois sentidos) e **opt-in pela PROCEDÊNCIA** — a data vinda
-  do TEXTO é determinística e entra sem cruzamento. ⚠️ Erro de **mês/dia** (≤31 dias) NÃO é
-  separável de uma validade longa legítima: a guarda não o cobre, de propósito. Sem `due_date`
-  lido, **não há referência a inventar** — usar "hoje" refutaria a data certa num
-  reprocessamento histórico.
-  🔴 **No visual o valor passa por uma 2ª barreira** (`arrecadacao_value_refuted`,
-  `ocr_barcode=True`): ali o próprio código é OCR, e o DV geral deixa passar ~13% das
-  corrupções de um dígito. Total ≥ **10×** o valor lido = deslocamento de dígito ⇒ **não
-  sobrescreve** e anota. É de **uma direção só** — refutar o lado oposto gravaria a menor,
-  que é o estrago original. Detalhe em [docs/knowledge/pipeline-extracao.md](docs/knowledge/pipeline-extracao.md).
+  🔴 **A data transcrita pelo modelo CRUZA com o vencimento lido do MESMO documento**
+  (`arrecadacao_deadline_refuted`, teto de **180 dias**, nas **duas direções**): um dígito de ANO
+  trocado grava conta que **NUNCA vence**, sem erro. É **opt-in pela PROCEDÊNCIA** (a data do TEXTO
+  entra sem cruzamento) e, sem `due_date` lido, **não há referência a inventar**.
+  🔴 **No visual o valor passa por uma 2ª barreira** (`arrecadacao_value_refuted`): total ≥ **10×**
+  o valor lido = deslocamento de dígito ⇒ **não sobrescreve** e anota; **uma direção só** (a oposta
+  gravaria a menor). Medições e o que a guarda não cobre:
+  [docs/knowledge/pipeline-extracao.md](docs/knowledge/pipeline-extracao.md).
 - 🔴 **Beneficiário Final vence Beneficiário/Cedente** (boleto securitizado) — **só quando há
   CNPJ** ao lado do rótulo; "Beneficiário Final" também é rótulo de COLUNA em dezenas de boletos.
   E o **CEDENTE do boleto vence o EMITENTE do CT-e** em fatura de transporte agregada.
@@ -983,6 +982,7 @@ digitável em vários `<w:t>`, e um `" ".join` a destruiria.
   O registro é **não-fatal** e sem efeito colateral. **O gancho de CONTEÚDO roda DEPOIS do registro
   das chaves**: conteúdo é UPDATE, então antes do INSERT ele grava em nada — sem erro, com o log
   dizendo "registrado".
+  🔴 O PATCH dele aceita `content_source` NULL (`neq`/`not.eq` o excluem) e só conta linha devolvida.
 - 🔴 **A purga preserva o PDF fiscal** — CT-e sem boleto **nunca** tem linha em
   `financial_account_attachment` nem em `financial_account_control`, então sem consultar
   `fiscal_document.storage_key` a purga apagaria exatamente o que a Onda 3 registra. **72 objetos**

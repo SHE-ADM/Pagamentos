@@ -63,6 +63,9 @@ const STATUS_VARIANT: Record<string, BadgeVariant> = {
   // de código — e porque o fallback 'neutral' o pintaria de cinza, indistinguível de um
   // estado benigno, que é o oposto do propósito do alerta.
   pagavel_descartado: 'amber',
+  // guia_suspeita: guia federal com boleto de banco, retida pelo leitor. Vermelho sólido: é
+  // suspeita de fraude, e pagar o documento seria perda de dinheiro.
+  guia_suspeita: 'redSolid',
 };
 
 // Tipos de documento — derivados do schema @sheild/shared (fonte única de verdade).
