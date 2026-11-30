@@ -146,3 +146,5 @@ Nada foi commitado; nenhum dado foi alterado.
   pytest 2514. `read_emails.py` precisa de nova cópia para produção.
 - Busca por ID em `/consulta` (`#75, #83`) implementada a pedido; frontend com 943 testes, lint,
   typecheck e prune sem falha; 4 mutantes detectados; sem teste em navegador.
+- 11ª cópia feita pelo Ricardo: paridade 34/34 e hashes de `read_emails.py` e do manifesto
+  conferidos. A pendência de cópia acima está cumprida. Frontend conferido no site em produção.

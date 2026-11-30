@@ -54,7 +54,7 @@ A guia federal só se recolhe por arrecadação ou PIX; com linha de banco é fo
 - 🔴 **A retenção vem ANTES de `_finalize_supplier`** — a RPC anexaria o remetente ao cadastro da
   "Receita Federal" (limpeza na migration 157).
 - 🔴 **Nada a contorna depois:** sem corpo, ALURA nem lembrete; a linha suspeita não conta como boleto
-  real (não descarta a fatura vizinha); releitura de e-mail já retido não cria conta de guia federal
+  real (não descarta a fatura vizinha; `_is_held_attachment_row` é a fonte única das duas decisões); releitura de e-mail já retido não cria conta de guia federal
   sem código; `retry_extraction`, `reprocess_link_emails` e `reprocess_body_emails` mantêm `falha`.
 - 🔴 **O extrator conserva o código mesmo com DV refutado** (`barcode_self_refuted` e
   `_discard_dv_refuted_barcode`): apagado, o documento nasceria conta.
