@@ -97,4 +97,11 @@ describe('StatusBadge', () => {
     expect(badge.className).toContain('text-status-warning-fg');
     expect(badge.className).not.toContain('text-status-neutral-fg');
   });
+
+  it('"guia_suspeita" usa vermelho sólido — suspeita de fraude não pode parecer estado benigno', () => {
+    render(<StatusBadge value="guia_suspeita" />);
+    const badge = screen.getByText('guia_suspeita');
+    expect(badge.className).toContain('bg-status-error-solid');
+    expect(badge.className).toContain('text-white');
+  });
 });

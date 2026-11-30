@@ -94,6 +94,10 @@ def _store_pdf(pdf, ec, ctrl) -> str:
         mark_extraido(ctrl, ec["id"])
         log.info(f"    ✓ {saved} conta(s) nova(s); email_control {ec['id']} -> extraído")
         return "resolvido"
+    if R.held_suspect_guide(rec):
+        # Guia retida: o e-mail segue 'falha' (a linha com o motivo esta em /erros).
+        log.warning(f"    {R.SUSPECT_GUIDE_NOTE}; email_control {ec['id']} segue em falha")
+        return "extracao_zero"
     if csvs:
         # CSV gerado mas sem conta nova = mesma fatura já registrada (duplicata de
         # e-mail irmão: original + encaminhado). O PDF foi lido → extraído.

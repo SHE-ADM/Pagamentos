@@ -34,7 +34,8 @@ load_dotenv(BASE_DIR / ".env")
 
 sys.path.insert(0, str(BASE_DIR / "skills" / "email-reader" / "scripts"))
 from read_emails import (
-    API_ERROR_TYPE, SupabaseControl, extract_and_store_accounts, is_link_download_name, PDF_INBOX
+    API_ERROR_TYPE, SupabaseControl, extract_and_store_accounts, held_suspect_guide,
+    is_link_download_name, PDF_INBOX
 )
 from error_log_guard import (
     file_digest, resolved_error_ids, stored_state, tracking_error_writes,
@@ -256,7 +257,9 @@ def _reprocess_one(ctrl: SupabaseControl, mid: str, g: dict, dry_run: bool) -> s
                 pdfs, mid, ctrl, email_rec=email_ctx,
                 body_text=(ec or {}).get("body_full") or ""
             )
-        if ec and csvs_ok:
+        # Guia retida sem outra conta: o status nao pode virar 'extraído'.
+        held = held_suspect_guide(email_ctx) and not (accounts_saved or attachment_account)
+        if ec and csvs_ok and not held:
             _patch_email_control(ctrl, ec["id"], pdf_extracted=True,
                                  extraction_csv=" | ".join(csvs_ok), status="extraído")
         # Falhas persistentes sao re-logadas como linhas novas; removemos as
@@ -368,11 +371,16 @@ def main():
             "sender_email": rec.get("sender_email"),
             "received_at":  rec.get("received_at"),
         }
-        csvs_ok, accounts_saved, _nonpayable, _att_account = extract_and_store_accounts(
+        csvs_ok, accounts_saved, _nonpayable, attachment_account = extract_and_store_accounts(
             pdfs, msg_id, ctrl, email_rec=email_ctx, body_text=rec.get("body_full") or ""
         )
 
-        if csvs_ok:
+        if held_suspect_guide(email_ctx) and not (accounts_saved or attachment_account):
+            _patch_email_control(ctrl, rec_id, pdf_extracted=bool(csvs_ok),
+                                 extraction_csv=" | ".join(csvs_ok) or None, status="falha")
+            log.warning("  ✗ Guia federal suspeita retida — status → falha (ver /erros)")
+            failed += 1
+        elif csvs_ok:
             extraction_csv = " | ".join(csvs_ok)
             _patch_email_control(ctrl, rec_id,
                                   pdf_extracted=True,

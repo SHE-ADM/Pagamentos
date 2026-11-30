@@ -1,5 +1,21 @@
 # Histórico de deploys
 
+## 2026-11-30 — Guia federal suspeita retida e conteúdo do CT-e (10ª cópia)
+
+`febraban.py` + `extract_pdf.py` + `read_emails.py` + manifesto, copiados pelo usuário.
+`check_deploy_parity.py` 34/34; SHA-256 dos três arquivos conferido na produção contra o DEV
+(`13cd2f13cdd9` `read_emails.py`, `14cd8f9278c5` `febraban.py`, `f1e5e2f2a7a8` `extract_pdf.py`).
+Até a conferência nenhum erro de leitura foi registrado; nem a retenção nem a gravação de CT-e pelo
+leitor tinham sido exercidas.
+
+**O que foi ao ar:** DAS, DARF ou GPS com boleto de banco não vira conta (`guia_suspeita` em
+`/erros`); o conteúdo do CT-e da fatura passa a ser gravado.
+**Depois da cópia (DEV):** `backfill_cte_content.py` — 37 faturas, 171 gravações, 1 download falho
+(objeto ausente dos registros fiscais 1449/1450); 113/113 CT-e de faturas desde 12/08 preenchidos.
+**Lição:** a paridade 34/34 não distingue versão nova de antiga quando manifesto e arquivos viajam
+juntos — o hash é a prova. Detalhe:
+[docs/review/2026-11-30-Features-max.md](../review/2026-11-30-Features-max.md).
+
 ## 2026-11-28 (3º) — Fechamento dos achados do review (8ª cópia)
 
 `febraban.py` + `extract_pdf.py` + `read_emails.py` + manifesto, copiados pelo usuário.

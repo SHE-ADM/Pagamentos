@@ -66,6 +66,9 @@ class _Ctrl:
     def find_supplier_by_email(self, email):
         return None
 
+    def has_error(self, message_id, error_type):
+        return False
+
     def resolve_supplier(self, payload):
         return self.rpc(payload)
 
@@ -104,6 +107,19 @@ class InspectOneFornecedorTest(unittest.TestCase):
         self.assertEqual(chave, "resolvido")
         self.assertEqual(len(ctrl.dedup_payloads), 1)
         self.assertEqual(ctrl.dedup_payloads[0]["sk_supplier"], SK_SINDMESTRES)
+
+    def test_guia_suspeita_preve_sem_conta_sem_resolver_fornecedor(self):
+        # O dry-run chama a RPC de fornecedor, que GRAVA o remetente no cadastro.
+        chamadas = []
+        ctrl = _Ctrl(lambda payload: chamadas.append(payload) or SK_SINDMESTRES)
+        payload = {**_payload_extraido(), "document_type": "das",
+                   "barcode": "2379" + "0001236189" + "0" * 30}
+        with patch.object(self.mod.R, "extract_from_email_body", lambda *a, **k: payload):
+            # Assunto de guia: "mensalidade" (o do EC) marcaria cobrança de serviço.
+            chave = self.mod.inspect_one(ctrl, {**EC, "subject": "Guia DAS"}, "corpo da guia")
+
+        self.assertEqual(chave, "sem_conta")
+        self.assertEqual((chamadas, ctrl.dedup_payloads), ([], []))
 
     def test_sem_conta_e_chave_do_tally_do_modo_real(self):
         # Guarda de wiring: a chave devolvida precisa existir no tally, senão main() levanta

@@ -1208,9 +1208,9 @@ export default function Consulta() {
             <input
               id="consulta-supplier"
               name="consulta-supplier"
-              aria-label="Buscar por fornecedor, CNPJ, número do documento, valor, assunto, remetente, e-mail do fornecedor, centro de custo, plano de contas, grupo ou subgrupo"
+              aria-label="Buscar por fornecedor, CNPJ, número do documento, valor, assunto, remetente, e-mail do fornecedor, centro de custo, plano de contas, grupo ou subgrupo, ou pelo ID da conta com # (ex.: #75, #83)"
               className="input pr-8"
-              placeholder="Fornecedor, Nº doc, valor, assunto, centro de custo, plano de contas…"
+              placeholder="Fornecedor, #ID, Nº doc, valor, assunto, centro de custo…"
               value={f.supplier}
               onChange={(e) => qf('supplier', e.target.value)}
               onKeyDown={(e) => {
