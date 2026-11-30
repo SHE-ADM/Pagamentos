@@ -59,6 +59,18 @@ importado **lazy** pelo `read_emails.py`, então a ausência **degrada com aviso
 brando, e por isso mais fácil de esquecer: o pipeline segue verde gravando os documentos **sem**
 peso/rota/frete, e o único sinal fica no log. Confira o aviso depois do primeiro ciclo.
 
+🔴 **Paridade não prova a VERSÃO** — manifesto e arquivos antigos juntos também dão paridade total.
+Depois da cópia, compare o hash dos arquivos alterados com o do DEV:
+
+```powershell
+Get-FileHash skills\email-reader\scripts\read_emails.py, skills\pdf-contas-pagar\scripts\febraban.py |
+  ForEach-Object { '{0}  {1}' -f $_.Hash.Substring(0,12).ToLower(), (Split-Path $_.Path -Leaf) }
+```
+
+⚠️ **Retenção de guia federal (30/11/2026): `febraban.py`, `extract_pdf.py` e `read_emails.py` sobem
+juntos** — `extract_pdf` novo com leitor antigo gravaria o código refutado; leitor novo com `febraban`
+antigo não retém nada (só avisa no log).
+
 **Dependência:** `pypdf` (desde 2026-06-29, boleto com senha + split de carnê) —
 `py -3 -m pip install "pypdf~=6.13"`. Sem ele, `import extract_pdf` falha e a extração para.
 
