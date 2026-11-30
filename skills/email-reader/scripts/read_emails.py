@@ -7019,6 +7019,18 @@ def _febraban_const(name: str) -> frozenset:
     return getattr(_febraban(), name, frozenset())
 
 
+def _is_held_attachment_row(row: dict, payload: dict, held_earlier: bool) -> bool:
+    """A linha de ANEXO e retida? FONTE UNICA do calculo dos boletos reais e da gravacao: com
+    duas decisoes, a guia que so o assunto identifica era retida E ainda descartava a fatura de
+    mesmo valor. `payload` e o de `build_financial_payload` (tipo ja reclassificado)."""
+    extracted = (row.get("document_type") or "").strip().lower()
+    if _is_suspect_federal_guide(payload.get("document_type"), payload.get("barcode"),
+                                 extracted_type=extracted):
+        return True
+    return (held_earlier and not payload.get("barcode")
+            and extracted in _febraban_const("FEDERAL_GUIDE_TYPES"))
+
+
 def _hold_suspect_guide(ctrl, ctx: dict, email_rec: "dict | None", raw: dict) -> None:
     """Registra a retencao em /erros e marca o e-mail."""
     origin = raw.get("source_file") or "corpo do e-mail"
@@ -7724,10 +7736,13 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
     # boleto ESCANEADO cujo Vision nao leu a linha digitavel (caso LMED, valores
     # 2476,55 x 1166,67). Antes, bastava existir 1 boleto real p/ descartar QUALQUER
     # linha sem barcode, perdendo o 2o boleto silenciosamente.
-    # Guia federal suspeita nao conta como boleto real: ela nao pode fazer descartar a fatura
+    # Releitura de um e-mail ja retido: uma guia federal que volte SEM codigo (leitura visual
+    # que nao o transcreveu) nao pode nascer conta.
+    held_earlier = _held_before(ctrl, message_id)
+    # Guia federal retida nao conta como boleto real: ela nao pode fazer descartar a fatura
     # ou o extrato que a acompanhe.
-    trusted = [r for r in pending
-               if not _is_suspect_federal_guide(r.get("document_type"), r.get("barcode"))]
+    trusted = [r for r in pending if not _is_held_attachment_row(
+        r, build_financial_payload(r, message_id, subject=err_ctx.get("subject")), held_earlier)]
     has_real_boleto = _email_has_real_boleto(trusted)
     real_boleto_amounts = _real_boleto_amounts(trusted) if has_real_boleto else set()
     # Identidade bancaria dos boletos reais — base da isencao de CARNE (ver _has_own_bank_title).
@@ -7748,10 +7763,6 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
         email_rec[_BODY_ROUTE_LEBIANCO_KEY] = pdf_lebianco
         email_rec[_BODY_ROUTE_LE_BLANC_KEY] = le_blanc_ref
         return csvs_ok, 0, False, False
-
-    # Releitura de um e-mail ja retido: uma guia federal que volte SEM codigo (leitura visual
-    # que nao o transcreveu) nao pode nascer conta.
-    held_earlier = _held_before(ctrl, message_id)
 
     # ------------------------------------------------------------------
     # Passo 2 — grava as contas
@@ -7942,11 +7953,7 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
 
         # 🔴 ANTES de resolver o fornecedor: a RPC anexaria o remetente ao cadastro. Conta como
         # tentativa de pagavel e consome o sufixo #N, que e posicional.
-        if (_is_suspect_federal_guide(payload.get("document_type"), payload.get("barcode"),
-                                      extracted_type=row.get("document_type") or "")
-                or (held_earlier and not payload.get("barcode")
-                    and (row.get("document_type") or "").strip().lower() in
-                    _febraban_const("FEDERAL_GUIDE_TYPES"))):
+        if _is_held_attachment_row(row, payload, held_earlier):
             _hold_suspect_guide(ctrl, ctx, email_rec, row)
             acc_index += 1
             continue

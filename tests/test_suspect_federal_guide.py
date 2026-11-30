@@ -199,6 +199,37 @@ class CorpoRetidoTest(unittest.TestCase):
         self.assertEqual(ctrl.supplier_calls, [])
 
 
+class TipoDecididoPeloAssuntoTest(unittest.TestCase):
+    """Guia que só o ASSUNTO identifica (linha lida como `tributo`/`outro`/vazio)."""
+
+    def test_guia_retida_pelo_assunto_nao_descarta_a_fatura_de_mesmo_valor(self):
+        for lido in ("tributo", "outro", ""):
+            with self.subTest(lido=lido):
+                fatura = _row(source_file="fatura.pdf", document_type="fatura", barcode="",
+                              supplier_name="FORNECEDOR REAL LTDA",
+                              supplier_cnpj="11222333000181", invoice_number="998877")
+                ctrl, rec = _Ctrl(), dict(REC, subject="DARF do mes")
+                _csvs, saved, _nonpayable, _answered = _extract(
+                    ctrl, {"PGDAS.pdf": _row(document_type=lido), "fatura.pdf": fatura}, rec)
+                self.assertTrue(R.held_suspect_guide(rec))   # sanidade: a guia foi retida
+                self.assertEqual(saved, 1)
+                self.assertEqual(ctrl.financial_calls[0]["source_file"], "fatura.pdf")
+
+    def test_dry_run_do_corpo_usa_o_assunto_como_o_modo_real(self):
+        # Executa o extrator REAL do corpo: sem o assunto o tipo sai 'boleto' e a guia escapa,
+        # com a RPC de fornecedor (que grava o remetente) chamada no dry-run.
+        mod = ReprocessadoresTest._script("reprocess_body_emails")
+        body = ("Segue documento.\nValor: R$ 9.761,89\nVencimento: 25/11/2026\n"
+                "Linha digitavel: 23793.39100 90006.279260 45000.807508 5 16290001236189\n")
+        ec = dict(ReprocessadoresTest.EC, subject="DARF 11/2026")
+        sem_assunto = R.extract_from_email_body(body, ec["received_at"], ec["message_id"])
+        self.assertEqual(sem_assunto["document_type"], "boleto")   # sanidade do cenário
+        chamadas = []
+        with patch.object(mod.R, "_finalize_supplier", lambda *a, **k: chamadas.append(1) or False):
+            chave = mod.inspect_one(_Ctrl(), ec, body)
+        self.assertEqual((chave, chamadas), ("sem_conta", []))
+
+
 class LeituraVisualTest(unittest.TestCase):
     """O extrator não pode apagar o código que faz o leitor reter (executa o montador real)."""
 

@@ -141,5 +141,8 @@ Nada foi commitado; nenhum dado foi alterado.
   legítimas por esse critério). Os endereços removidos seguem removidos.
 - Ressalva registrada: o status Pago das três veio de alteração em lote de 16/07; o critério é do
   usuário, não uma verificação de extrato.
+- Revisor automático do PR: 2 falhas na retenção (fatura descartada quando só o assunto identifica
+  a guia; dry-run de corpo sem o assunto), reproduzidas e corrigidas com 2 testes que falhavam antes;
+  pytest 2514. `read_emails.py` precisa de nova cópia para produção.
 - Busca por ID em `/consulta` (`#75, #83`) implementada a pedido; frontend com 943 testes, lint,
   typecheck e prune sem falha; 4 mutantes detectados; sem teste em navegador.

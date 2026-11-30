@@ -2498,6 +2498,10 @@ O usuário escolheu **reter** (em vez de criar a conta com alerta).
 visual apagava o código antes de o leitor julgá-lo; boleto de honorários no corpo, com o tributo no
 assunto, era retido; dois reprocessadores marcavam `extraído` sem conta; o dry-run de corpo resolvia
 o fornecedor quando o código vinha em linha de parcela.
+Um segundo revisor achou mais duas, também reproduzidas: a guia identificada **só pelo assunto**
+era retida mas ainda contava como boleto real e descartava a fatura de mesmo valor (hoje
+`_is_held_attachment_row` é a fonte única das duas decisões); e o dry-run de corpo extraía sem o
+assunto, escapando da retenção.
 
 **Premissa revista:** as contas 607 e 1757, tratadas aqui como DAS legítimo ao definir o prazo de
 guia, têm a mesma forma. **Critério do usuário:** conta com status Pago é válida (75, 83 e a fatura
