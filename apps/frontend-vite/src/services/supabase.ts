@@ -352,6 +352,23 @@ export function isCurrencyValueSearch(term: string): boolean {
   return /r\$/i.test(term) && parseBrlAmount(term) !== null;
 }
 
+// Teto do `integer` do PostgreSQL: acima dele o PostgREST responderia 400, e o termo segue
+// como busca textual.
+const MAX_ACCOUNT_ID = 2_147_483_647;
+
+// Termo iniciado por "#" indica busca EXPLÍCITA pelo ID da conta, um ou vários: "#75",
+// "#75, #83, #233", "#75 83;233". Qualquer pedaço que não seja um ID devolve null (segue a
+// busca textual): descartar só o inválido esconderia uma conta pedida sem avisar.
+export function parseAccountIdSearch(term: string): number[] | null {
+  const t = term.trim();
+  if (!t.startsWith('#')) return null;
+  const tokens = t.replace(/#/g, ' ').split(/[\s,;]+/).filter(Boolean);
+  if (tokens.length === 0 || !tokens.every((token) => /^\d+$/.test(token))) return null;
+  const ids = tokens.map(Number);
+  if (!ids.every((id) => id > 0 && id <= MAX_ACCOUNT_ID)) return null;
+  return [...new Set(ids)];
+}
+
 async function findSupplierIdsByTerm(term: string): Promise<number[]> {
   const url = new URL(`${BASE_URL}/rest/v1/supplier`);
   const like = ilikeContains(term);
@@ -425,14 +442,15 @@ async function findChartAccountIdsByTerm(term: string): Promise<number[]> {
 }
 
 // IDs de busca resolvidos em paralelo (fornecedor + classificação contábil) para o termo
-// livre de /consulta. Busca por valor ("R$ …") pula tudo. Alimenta applyFinancialFilters.
+// livre de /consulta. Busca por valor ("R$ …") ou por ID ("#…") pula tudo. Alimenta
+// applyFinancialFilters.
 interface SearchIds {
   supplierIds: number[];
   costCenterIds: number[];
   chartAccountIds: number[];
 }
 async function resolveSearchIds(term: string | undefined): Promise<SearchIds> {
-  if (!term || isCurrencyValueSearch(term)) {
+  if (!term || isCurrencyValueSearch(term) || parseAccountIdSearch(term)) {
     return { supplierIds: [], costCenterIds: [], chartAccountIds: [] };
   }
   const [supplierIds, costCenterIds, chartAccountIds] = await Promise.all([
@@ -562,7 +580,12 @@ export function applyFinancialFilters(
   // ids resolvidos pelo termo: sk_supplier (nome/CNPJ/CPF/e-mail do cadastro supplier),
   // cost_center_id (centro de custo) e chart_account_id (plano de contas + grupo/subgrupo).
   if (supplier) {
-    if (isCurrencyValueSearch(supplier)) {
+    const accountIds = parseAccountIdSearch(supplier);
+    if (accountIds) {
+      // "#75, #83" → busca EXATA pelo ID, sem busca textual. Os demais filtros (período,
+      // situação…) continuam valendo, como na busca por valor.
+      params.set('id', `in.(${accountIds.join(',')})`);
+    } else if (isCurrencyValueSearch(supplier)) {
       // "R$ ..." → busca EXATA pelo valor do documento, sem busca textual.
       params.set('amount', `eq.${parseBrlAmount(supplier)}`);
     } else {
