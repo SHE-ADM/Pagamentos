@@ -554,7 +554,7 @@ from febraban import (  # noqa: F401 — reexport intencional
     due_date_corrected_from, due_date_corrected_note, due_date_extension_note,
     strip_due_date_notes,
     barcode_self_refuted, due_date_from_barcode,
-    extract_linha_digitavel, is_boleto_barcode, normalize_barcode,
+    extract_linha_digitavel, is_bank_slip_on_federal_guide, is_boleto_barcode, normalize_barcode,
     normalize_barcode_allow_misread,
 )
 
@@ -1719,7 +1719,10 @@ def build_record_from_json(pdf_path, data: dict, source: str) -> dict:
     # no Word) ficou de fora por dois meses justamente porque a lista estava escrita a mao
     # aqui — e' o OCR de uma imagem como os outros dois, e o print de boleto colado no Word
     # corrompe digito igual. E' a classe de defeito que `VISION_SOURCES` existe para impedir.
-    if source in VISION_SOURCES and barcode_self_refuted(
+    # 🔴 EXCECAO: boleto de banco em guia FEDERAL segue no registro, mesmo refutado — e a prova
+    # que faz o leitor RETER o documento (suspeita de guia falsa). Apagado aqui, ele nasceria conta.
+    if source in VISION_SOURCES and not is_bank_slip_on_federal_guide(
+            rec["document_type"], rec["barcode"]) and barcode_self_refuted(
             rec["barcode"], rec.get("amount"),
             rec.get("due_date") or rec.get("issue_date")):
         rec["barcode"] = None
@@ -1796,6 +1799,8 @@ def _discard_dv_refuted_barcode(rec: dict) -> bool:
     geral refutado) — passava inteiro e seria gravado como chave de dedup. O valor ja nao e
     adotado de codigo refutado (`amount_from_arrecadacao`); faltava nao GRAVA-LO."""
     barcode = rec.get("barcode")
+    if is_bank_slip_on_federal_guide(rec.get("document_type"), barcode):
+        return False    # o leitor retem o documento; sem o codigo ele nasceria conta
     if barcode_dv_refuted(barcode):
         motivo = "DV não confere na leitura visual"
     elif arrecadacao_dv_refuted(barcode):

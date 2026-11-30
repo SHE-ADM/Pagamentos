@@ -114,6 +114,12 @@ def inspect_one(ctrl, ec: dict, body_text: str) -> str:
             and not R._is_boleto_barcode(payload.get("barcode"))):
         log.info(f"[{ec['id']}] {ec['subject'][:55]} — CT-e/transporte sem boleto → ignoraria")
         return "ignorado"
+    # Guia retida: ANTES de resolver o fornecedor, que gravaria o remetente no cadastro. Espelha
+    # as duas barreiras do modo real (retencao anterior em /erros e o codigo do proprio corpo).
+    if (ctrl.has_error(ec["message_id"], R.SUSPECT_GUIDE_ERROR_TYPE) is True
+            or R._body_suspect_guide({**payload, "subject": ec.get("subject")}, body_text or "")):
+        log.info(f"[{ec['id']}] {ec['subject'][:55]} — não gravaria ({R.SUSPECT_GUIDE_NOTE})")
+        return "sem_conta"
     # A dedup casa por sk_supplier, entao resolve o fornecedor antes (mesmo no
     # dry-run). resolve_supplier_id e idempotente — so cria cadastro novo se o
     # fornecedor ainda nao existir (o mesmo que o run real faria).

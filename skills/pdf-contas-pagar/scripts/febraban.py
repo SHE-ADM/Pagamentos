@@ -745,3 +745,22 @@ def is_boleto_barcode(barcode) -> bool:
         # (ex.: _text_arrecadacao_barcode, na deteccao de pagina pagavel).
         return d.startswith("8")
     return len(d) == 44 and d[3] == "9" and d[:3] != "000"
+
+
+# Guias FEDERAIS: so se recolhem por codigo de ARRECADACAO (comeca por '8') ou PIX.
+FEDERAL_GUIDE_TYPES = frozenset({"darf", "das", "gps", "simples nacional"})
+
+
+def is_bank_slip_on_federal_guide(document_type, barcode) -> bool:
+    """True quando uma guia federal traz BOLETO DE BANCO como linha digitavel.
+
+    Sinal forte de guia falsa (phishing que imita o PGDAS e cobra num banco comercial): medido
+    em 30/11/2026, 33 contas `das` assim e NENHUMA com arrecadacao. Guias municipais, estaduais
+    e custas judiciais com boleto bancario sao legitimas e ficam fora do conjunto.
+
+    Nao julga o DV: o layout falso costuma sair com DV refutado pela extracao. Um codigo de 44
+    digitos iniciado em '8' e arrecadacao, mesmo com '9' na 4a posicao. Funcao pura."""
+    if str(document_type or "").strip().lower() not in FEDERAL_GUIDE_TYPES:
+        return False
+    d = re.sub(r"\D", "", str(barcode or ""))
+    return len(d) == 44 and not d.startswith("8") and is_boleto_barcode(d)

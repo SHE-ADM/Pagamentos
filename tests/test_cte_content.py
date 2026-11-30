@@ -175,7 +175,7 @@ class UpdateFiscalContentTest(unittest.TestCase):
         """Devolve (mock do urlopen, lista onde o Request cai)."""
         vistos: list = []
         cm = mock.MagicMock()
-        cm.__enter__.return_value.read.return_value = b""
+        cm.__enter__.return_value.read.return_value = b'[{"id": 1}]'
 
         def _urlopen(req, timeout=None):
             vistos.append(req)
@@ -200,12 +200,55 @@ class UpdateFiscalContentTest(unittest.TestCase):
         self.assertEqual(corpo["freight_amount"], "652.60")
         self.assertIsInstance(corpo["cargo_weight_kg"], str)
 
-    def test_nao_rebaixa_conteudo_vindo_de_llm(self):
-        """O filtro faz parte da URL: sem ele, esta passada sobrescreveria dado mais rico."""
-        _urlopen, vistos = self._captura()
+    def _atualizadas(self, content_source) -> bool:
+        """Executa o PATCH contra uma linha simulada, com a semantica de NULL do SQL."""
+        import json  # noqa: PLC0415
+        from urllib.parse import parse_qsl, urlsplit  # noqa: PLC0415
+
+        def _casa(valor, coluna, expressao) -> bool:
+            operador, _, alvo = expressao.partition(".")
+            if operador == "not":
+                inner = _casa(valor, coluna, alvo)
+                return valor is not None and not inner      # NOT NULL continua NULL
+            if operador == "is":
+                return valor is None
+            if valor is None:                               # comparacao com NULL nunca casa
+                return False
+            return {"eq": valor == alvo, "neq": valor != alvo}[operador]
+
+        def _urlopen(req, timeout=None):
+            ok = True
+            for nome, expressao in parse_qsl(urlsplit(req.full_url).query):
+                if nome == "content_source":
+                    ok = ok and _casa(content_source, nome, expressao)
+                elif nome == "or":
+                    termos = [t.split(".", 1) for t in expressao.strip("()").split(",")]
+                    ok = ok and any(_casa(content_source, c, e) for c, e in termos)
+            cm = mock.MagicMock()
+            representa = "return=representation" in req.get_header("Prefer")
+            corpo = json.dumps([{"id": 1}] if ok else []).encode() if representa else b""
+            cm.__enter__.return_value.read.return_value = corpo
+            return cm
+
         with mock.patch.object(self.R.urllib.request, "urlopen", _urlopen):
-            self.ctrl.update_fiscal_content(self.item)
-        self.assertIn("content_source=not.eq.dacte_llm", vistos[0].full_url)
+            return self.ctrl.update_fiscal_content(self.item)
+
+    def test_grava_na_linha_NOVA_sem_content_source(self):
+        """Todo CT-e recem-registrado tem NULL: o filtro antigo o excluia e nada era gravado."""
+        self.assertTrue(self._atualizadas(None))
+
+    def test_regrava_conteudo_da_propria_fonte(self):
+        self.assertTrue(self._atualizadas("braspress_invoice"))
+
+    def test_nao_rebaixa_conteudo_vindo_de_llm(self):
+        """Sem o filtro, esta passada sobrescreveria dado mais rico."""
+        self.assertFalse(self._atualizadas("dacte_llm"))
+
+    def test_zero_linhas_atualizadas_nao_e_sucesso(self):
+        _urlopen, _vistos = self._captura()
+        _urlopen(None).__enter__.return_value.read.return_value = b"[]"
+        with mock.patch.object(self.R.urllib.request, "urlopen", _urlopen):
+            self.assertFalse(self.ctrl.update_fiscal_content(self.item))
 
     def test_sem_chave_nao_faz_requisicao(self):
         chamou = []

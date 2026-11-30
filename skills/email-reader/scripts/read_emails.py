@@ -1423,9 +1423,13 @@ class SupabaseControl:
         recebe nada — inserir aqui criaria um documento sem passar pela validacao de 5 camadas
         da chave de acesso.
 
-        Nao sobrescreve conteudo de OUTRA fonte (`content_source=neq.dacte_llm` no filtro), para
-        o dia em que o DACTE for lido por LLM: um dado mais rico nao pode ser rebaixado por uma
-        passada deterministica que rodou depois.
+        Nao sobrescreve conteudo de OUTRA fonte (`dacte_llm`), para o dia em que o DACTE for
+        lido por LLM: um dado mais rico nao pode ser rebaixado por uma passada deterministica
+        que rodou depois. 🔴 O filtro precisa aceitar NULL de forma explicita: todo CT-e novo
+        nasce sem `content_source`, e `neq`/`not.eq` sozinhos o excluem (NULL = 'x' e NULL).
+
+        Devolve True so quando uma linha foi de fato atualizada: o PostgREST responde sucesso
+        mesmo casando zero linhas, e foi assim que a captura ficou meses sem gravar nada.
 
         NAO-FATAL, como todo o gancho fiscal: engole a propria falha e devolve False.
         """
@@ -1446,14 +1450,14 @@ class SupabaseControl:
             "content_extracted_at": "now()",
         }
         url = (f"{self.base}/rest/v1/fiscal_document"
-               f"?access_key=eq.{item['access_key']}&content_source=not.eq.dacte_llm")
+               f"?access_key=eq.{item['access_key']}"
+               f"&or=(content_source.is.null,content_source.neq.dacte_llm)&select=id")
         try:
             req = urllib.request.Request(
                 url, data=json.dumps(payload).encode(),
-                headers={**self.headers, "Prefer": "return=minimal"}, method="PATCH")
+                headers={**self.headers, "Prefer": "return=representation"}, method="PATCH")
             with urllib.request.urlopen(req, timeout=10) as r:
-                r.read()
-            return True
+                return bool(json.loads(r.read() or b"[]"))
         except urllib.error.HTTPError as e:
             body = e.read().decode(errors="replace")
             log.warning(f"    [FISCAL] falha ao gravar conteudo de {item['access_key'][-8:]}: "
@@ -4861,6 +4865,10 @@ def _register_cte_content(ctrl, pdf_text: str, storage_key: str) -> int:
         if atualizados:
             log.info(f"    [FISCAL] conteudo de {atualizados} CT-e gravado "
                      f"(peso/rota/frete) a partir da fatura")
+        if atualizados < len(itens):
+            log.warning(f"    [FISCAL] {len(itens) - atualizados} de {len(itens)} CT-e da fatura "
+                        f"{storage_key} sem conteudo gravado (falha, chave nao registrada ou "
+                        f"conteudo de outra fonte)")
         return atualizados
     except Exception as e:  # noqa: BLE001 — best-effort por design
         log.warning(f"    [FISCAL] falha ao extrair conteudo de CT-e de {storage_key}: {e}")
@@ -6952,6 +6960,77 @@ def run_extraction(pdf_path: Path, pdf_passwords: list[str] | None = None) -> tu
     return None, reason
 
 
+# ---------------------------------------------------------------------------
+# Guia federal com boleto de banco — RETIDA (decisao do usuario, 30/11/2026)
+# ---------------------------------------------------------------------------
+# Nao gera conta, nao resolve fornecedor (a RPC gravaria o e-mail do golpista no cadastro da
+# Receita Federal) e nao cai no corpo do e-mail. Fica visivel em /erros e o e-mail em 'falha'.
+SUSPECT_GUIDE_ERROR_TYPE = "guia_suspeita"
+# Chave efemera do rec do e-mail: presente = houve retencao; o valor diz se /erros foi gravado.
+_SUSPECT_GUIDE_KEY = "_suspect_guide"
+SUSPECT_GUIDE_NOTE = ("Guia federal com boleto de banco — suspeita de fraude; conta não gerada. "
+                      "Não pague sem conferir no PGDAS-D ou no e-CAC")
+# Tipos do extrator que deixam o ASSUNTO decidir que o documento e uma guia federal. Um
+# 'boleto' (ex.: honorarios) reclassificado so pelo assunto NAO e retido.
+_UNDECIDED_DOC_TYPES = frozenset({"", "outro", "tributo"})
+
+
+def _is_suspect_federal_guide(document_type, barcode, extracted_type=None) -> bool:
+    """A guia deve ser retida? `extracted_type` e o tipo lido do PROPRIO documento (anexo):
+    quando informado, ele decide, e o tipo final (`document_type`) so vale se o documento nao
+    se declarou outra coisa. Sem o modulo `febraban` (deploy parcial) nada e retido, com aviso."""
+    check = _febraban_fn("is_bank_slip_on_federal_guide")
+    if check is None:
+        return False
+    if extracted_type is None:
+        return check(document_type, barcode)
+    own = str(extracted_type).strip().lower()
+    return check(own, barcode) or (own in _UNDECIDED_DOC_TYPES and check(document_type, barcode))
+
+
+# Boleto de honorarios/mensalidade no CORPO: ali nao ha tipo lido do documento, so o assunto e
+# o texto, e a contabilidade cita o tributo no assunto da propria cobranca.
+_FEE_SLIP_HINT_RE = re.compile(r"\b(?:honorarios?|mensalidades?)\b")
+
+
+def _body_suspect_guide(payload: dict, body_text: str) -> bool:
+    """Retencao no caminho do CORPO: olha o codigo do payload e o de cada linha de parcela ou
+    fatura. FONTE UNICA do modo real e do dry-run de `reprocess_body_emails.py`."""
+    if _FEE_SLIP_HINT_RE.search(_strip_accents_lower(f"{payload.get('subject') or ''} {body_text}")):
+        return False
+    rows = _extract_body_installments(body_text) or _extract_body_invoice_table(body_text)
+    return any(_is_suspect_federal_guide(payload.get("document_type"), code)
+               for code in [payload.get("barcode"), *(row.get("barcode") for row in rows)])
+
+
+def held_suspect_guide(email_rec: "dict | None") -> bool:
+    """Algum documento deste e-mail foi retido nesta leitura? (Para os reprocessadores.)"""
+    return _SUSPECT_GUIDE_KEY in (email_rec or {})
+
+
+def _held_before(ctrl, message_id: "str | None") -> bool:
+    """O e-mail ja teve guia retida numa leitura anterior (linha em /erros)?"""
+    has_error = getattr(ctrl, "has_error", None)
+    return bool(has_error) and has_error(message_id, SUSPECT_GUIDE_ERROR_TYPE) is True
+
+
+def _febraban_const(name: str) -> frozenset:
+    """Conjunto canonico de `febraban`; vazio em deploy parcial (o aviso sai por `_febraban_fn`)."""
+    return getattr(_febraban(), name, frozenset())
+
+
+def _hold_suspect_guide(ctrl, ctx: dict, email_rec: "dict | None", raw: dict) -> None:
+    """Registra a retencao em /erros e marca o e-mail."""
+    origin = raw.get("source_file") or "corpo do e-mail"
+    written = ctrl.register_error(ctx, SUSPECT_GUIDE_ERROR_TYPE,
+                                  f"{SUSPECT_GUIDE_NOTE} — {origin}", raw_payload=raw)
+    log.warning(f"    [GUIA-SUSPEITA] boleto de banco em guia federal — conta NAO gerada ({origin})")
+    if email_rec is not None:
+        # Uma gravacao que falhou mantem o log generico de 'falha' como rede.
+        email_rec[_SUSPECT_GUIDE_KEY] = (email_rec.get(_SUSPECT_GUIDE_KEY, True)
+                                         and written is not False)
+
+
 def _email_has_real_boleto(rows: list) -> bool:
     """True quando ALGUMA linha extraida do e-mail traz um BOLETO REAL (linha
     digitavel valida). Base da regra fatura+boleto: havendo boleto, as linhas sem
@@ -7645,10 +7724,14 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
     # boleto ESCANEADO cujo Vision nao leu a linha digitavel (caso LMED, valores
     # 2476,55 x 1166,67). Antes, bastava existir 1 boleto real p/ descartar QUALQUER
     # linha sem barcode, perdendo o 2o boleto silenciosamente.
-    has_real_boleto = _email_has_real_boleto(pending)
-    real_boleto_amounts = _real_boleto_amounts(pending) if has_real_boleto else set()
+    # Guia federal suspeita nao conta como boleto real: ela nao pode fazer descartar a fatura
+    # ou o extrato que a acompanhe.
+    trusted = [r for r in pending
+               if not _is_suspect_federal_guide(r.get("document_type"), r.get("barcode"))]
+    has_real_boleto = _email_has_real_boleto(trusted)
+    real_boleto_amounts = _real_boleto_amounts(trusted) if has_real_boleto else set()
     # Identidade bancaria dos boletos reais — base da isencao de CARNE (ver _has_own_bank_title).
-    real_boleto_nossos = _real_boleto_nosso_numeros(pending) if has_real_boleto else set()
+    real_boleto_nossos = _real_boleto_nosso_numeros(trusted) if has_real_boleto else set()
 
     # Seguradora (assunto com seguro/seguradora/apolice): so o boleto com linha digitavel
     # valida vira conta. Calculado uma vez — o assunto e o mesmo para todas as linhas.
@@ -7665,6 +7748,10 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
         email_rec[_BODY_ROUTE_LEBIANCO_KEY] = pdf_lebianco
         email_rec[_BODY_ROUTE_LE_BLANC_KEY] = le_blanc_ref
         return csvs_ok, 0, False, False
+
+    # Releitura de um e-mail ja retido: uma guia federal que volte SEM codigo (leitura visual
+    # que nao o transcreveu) nao pode nascer conta.
+    held_earlier = _held_before(ctrl, message_id)
 
     # ------------------------------------------------------------------
     # Passo 2 — grava as contas
@@ -7852,6 +7939,17 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
             continue
 
         payable_attempts += 1
+
+        # 🔴 ANTES de resolver o fornecedor: a RPC anexaria o remetente ao cadastro. Conta como
+        # tentativa de pagavel e consome o sufixo #N, que e posicional.
+        if (_is_suspect_federal_guide(payload.get("document_type"), payload.get("barcode"),
+                                      extracted_type=row.get("document_type") or "")
+                or (held_earlier and not payload.get("barcode")
+                    and (row.get("document_type") or "").strip().lower() in
+                    _febraban_const("FEDERAL_GUIDE_TYPES"))):
+            _hold_suspect_guide(ctrl, ctx, email_rec, row)
+            acc_index += 1
+            continue
 
         # Validacao 1: valor ausente ou zero
         if not payload.get("amount"):
@@ -8103,6 +8201,12 @@ def try_extract_from_body(email_rec: dict, body_text: str, received_at: str,
     # anexado a uma confirmacao encaminhada nunca chega aqui e segue sendo pago.
     # NAO bloqueia 'lembrete' encaminhado (ver docstring de body_forwards_payment_
     # confirmation) — segue para a extracao normal + dedup de conteudo abaixo.
+    # 🔴 E-mail com guia retida (nesta leitura ou numa anterior) nao gera conta pelo corpo: o
+    # texto do mesmo golpe traz valor e vencimento. Vale tambem para os reprocessadores.
+    if _held_before(ctrl, message_id):
+        email_rec["notes"] = SUSPECT_GUIDE_NOTE
+        return BODY_NONE
+
     # 🔴 E-mail que sempre gera conta: as guardas de "nao e pagavel" deste caminho nao se aplicam.
     forced_account = _forces_account(email_rec.get("subject"), sender_email, body_text)
     fwd_reason = body_forwards_payment_confirmation(body_text)
@@ -8188,6 +8292,12 @@ def try_extract_from_body(email_rec: dict, body_text: str, received_at: str,
     # sem valor nao ha conta a pagar.
     if not payload.get("amount"):
         email_rec["notes"] = "Valor ausente ou zero no corpo do e-mail"
+        return BODY_NONE
+
+    if _body_suspect_guide(payload, body_text):
+        _hold_suspect_guide(ctrl, {**email_rec, "message_id": message_id}, email_rec,
+                            dict(payload))
+        email_rec["notes"] = SUSPECT_GUIDE_NOTE
         return BODY_NONE
 
     # Resolve o fornecedor (RPC) → grava sk_supplier e remove as colunas
@@ -9115,8 +9225,10 @@ def process_message(mail, uid: bytes, keywords: list,
         # então um boleto deduplicado (accounts_saved==0) deixava o corpo criar uma
         # conta espúria com vencimento divergente — ex.: id 510 (OBER) duplicou o
         # boleto id 159 com data errada. try_extract_from_body valida fornecedor+valor.
+        # Guia federal retida no anexo: nenhum fallback abaixo (corpo, ALURA, lembrete) roda.
+        held_attachment = _SUSPECT_GUIDE_KEY in rec
         body_outcome = BODY_NONE
-        if not attachment_account:
+        if not attachment_account and not held_attachment:
             body_outcome = try_extract_from_body(rec, body_text, received_at, message_id, ctrl,
                                                  sender_email=sender_email)
             if body_outcome == BODY_CREATED:
@@ -9128,7 +9240,7 @@ def process_message(mail, uid: bytes, keywords: list,
         # NENHUMA regra anterior gerou conta nem casou duplicata — os documentos fiscais puros sao
         # descartados la em cima e o e-mail ia a 'ignorado'. Nao-fatal; ver try_extract_alura_fiscal.
         alura_outcome, alura_created, alura_dups = ALURA_NONE, 0, 0
-        if not (attachment_account or accounts_saved) \
+        if not (attachment_account or accounts_saved or _SUSPECT_GUIDE_KEY in rec) \
                 and body_outcome not in (BODY_CREATED, BODY_DUPLICATE):
             alura_outcome, alura_created, alura_dups = try_extract_alura_fiscal(
                 rec, body_text, sender_email, received_at, message_id, ctrl, saved_pdfs)
@@ -9156,7 +9268,7 @@ def process_message(mail, uid: bytes, keywords: list,
         # anunciar a data de uma conta ja registrada com vencimento PRESUMIDO. Nao-fatal; nunca
         # cria conta nem fornecedor. Aplicado, o e-mail cumpriu seu papel e nao vai a /erros.
         reminder_applied = False
-        if (not attachment_account and not alura_handled
+        if (not attachment_account and not alura_handled and _SUSPECT_GUIDE_KEY not in rec
                 and body_outcome not in (BODY_CREATED, BODY_DUPLICATE)):
             reminder_applied = apply_due_date_reminder(
                 ctrl, rec, subject, body_text, sender_email, received_at) is not None
@@ -9203,11 +9315,17 @@ def process_message(mail, uid: bytes, keywords: list,
             rec["notes"] = ("Honorários ou reembolso sem conta gerada — "
                             + (rec.get("notes") or "motivo não informado"))
 
+        # Guia retida sem outra conta: 'falha', qualquer que seja o sinal de 'ignorado'.
+        if _SUSPECT_GUIDE_KEY in rec and not (accounts_saved or body_created or attachment_account):
+            rec["status"] = "falha"
+            rec["notes"] = SUSPECT_GUIDE_NOTE
+
         # Regra: TODA falha gera log em email_processing_errors para revisão —
         # inclusive o corpo sem sinal financeiro, que antes saía silencioso.
         # try_extract_from_body anota o motivo em rec["notes"]. O caminho de
         # exceção tem seu próprio log abaixo (não passa por aqui).
-        if rec["status"] == "falha" and alura_outcome != ALURA_FAILED:   # a regra ja registrou o seu
+        if (rec["status"] == "falha" and alura_outcome != ALURA_FAILED   # a regra ja registrou o seu
+                and not rec.get(_SUSPECT_GUIDE_KEY)):                    # idem a guia retida
             ctrl.register_error(
                 rec, "falha_processamento",
                 rec.get("notes") or "E-mail casou keyword mas nenhuma conta foi gerada",
