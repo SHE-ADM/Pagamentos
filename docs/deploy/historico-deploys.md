@@ -1,5 +1,16 @@
 # Histórico de deploys
 
+## 2026-11-30 (2º) — Guia identificada só pelo assunto (11ª cópia)
+
+`read_emails.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34 e SHA-256
+conferido na produção contra o DEV (`5556fb31e42d` `read_emails.py`, `0c40f676e9c5` manifesto).
+Nenhum erro de leitura registrado no dia até a conferência.
+
+**O que foi ao ar:** a guia retida por causa do assunto deixa de contar como boleto real, e por
+isso não descarta mais a fatura de mesmo valor. A correção do `--dry-run` de corpo roda só no DEV.
+**Origem:** revisor automático da Vercel no PR, reproduzido antes de corrigir. Entre a 10ª e a
+11ª cópia nenhuma guia foi retida em produção.
+
 ## 2026-11-30 — Guia federal suspeita retida e conteúdo do CT-e (10ª cópia)
 
 `febraban.py` + `extract_pdf.py` + `read_emails.py` + manifesto, copiados pelo usuário.
