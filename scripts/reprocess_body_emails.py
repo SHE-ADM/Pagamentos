@@ -100,8 +100,10 @@ def _make_rec(ec: dict, body_text: str) -> dict:
 def inspect_one(ctrl, ec: dict, body_text: str) -> str:
     """Dry-run: simula o caminho real (guardas de comprovante/NF-e + dedup) sem
     gravar. Retorna a chave do tally."""
+    # 🔴 `subject` como no modo real: o acronimo do assunto decide o tipo (e a retencao).
     payload = R.extract_from_email_body(
-        body_text or "", ec["received_at"], ec["message_id"], sender_email=ec.get("sender_email"))
+        body_text or "", ec["received_at"], ec["message_id"], sender_email=ec.get("sender_email"),
+        subject=ec.get("subject"))
     dtype  = (payload.get("document_type") or "").strip().lower() if payload else ""
     amount = payload.get("amount") if payload else None
     if not (payload and amount and dtype not in R.SKIP_ACCOUNT_TYPES):
