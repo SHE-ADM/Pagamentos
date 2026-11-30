@@ -123,6 +123,12 @@ pressão horizontal o texto quebraria e o cabeçalho cresceria assim mesmo.
 
 ## Busca e aplicação de filtro
 
+- **Busca livre de `/consulta` — dois modos exatos** (em `applyFinancialFilters`, e
+  `resolveSearchIds` não consulta fornecedor nem classificação neles): `R$ …` filtra `amount`;
+  `#75, #83` (vírgula, ponto e vírgula ou espaço) filtra `id` (`parseAccountIdSearch`). Os demais
+  filtros continuam valendo; **Enter** zera mês/ano. 🔴 Um pedaço inválido (`#75, abc`) invalida a
+  lista inteira e o termo segue como texto — descartar só ele esconderia uma conta pedida.
+  ⚠️ O placeholder começa por "Fornecedor" (testes o localizam assim).
 - **Debounce de 350 ms** entre o estado de **formulário** e o **aplicado**, com `cleanup` e guarda
   `if (form === aplicado) return`.
 - **Portão único de aplicação** (`queueApply`) com janela de **300 ms** — aplicar no `onChange` de

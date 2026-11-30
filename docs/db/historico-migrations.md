@@ -16,6 +16,15 @@
 
 ## Changelog (mais recente primeiro)
 
+**A `157` remove dos cadastros os e-mails de remetentes de boletos falsos** — aplicada via psql em
+2026-11-30 (ensaio em ROLLBACK antes; reexecução = UPDATE 0). Sem DDL. Saíram 9 ocorrências de 8
+endereços: 4 do sk 1120 e 4 do 1184 ("Receita Federal", guias DAS falsas) e 1 do 1231 (Telefonica,
+fatura falsa da Vivo, conta 233). Só a coluna que casava vira NULL; o `audit_log` guarda o valor
+anterior. Lição: **o passo de CNPJ resolve o cadastro pelo que o documento falso imprime, e a RPC
+anexa o e-mail do golpista a ele** — por isso o leitor retém a guia antes de resolver o fornecedor.
+Decisão do Ricardo (2026-11-30, depois da aplicação): **conta com status Pago é válida** — as contas
+75, 83 e 233 ficam como estão; os endereços ligados a elas seguem removidos.
+
 **A `156` corrige os anexos das contas 521, 2373 e 1591** — aplicada via psql em 2026-11-28
 (ensaio em ROLLBACK antes; reexecução = "nada a corrigir"). Sem DDL. A 521 exibia o boleto da 525
 (sobrescrito pelo envio antigo): o original foi republicado do cache do DEV, com o hash no nome, e

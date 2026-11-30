@@ -51,6 +51,10 @@ mesma coisa que a execução, está avisado abaixo.
   `retry`: um anexo respondeu pelo pagável, inclusive por duplicata);
 - nada sai com status `falha` ou se a gravação de um erro novo falhar.
 
+🔴 **E-mail com guia federal retida segue `falha`** (`held_suspect_guide`): `retry_extraction.py` e
+`reprocess_link_emails.py` não o marcam `extraído`, e `reprocess_body_emails.py` não extrai conta do
+corpo (nem resolve fornecedor no `--dry-run`). Guia legítima retida se lança manualmente.
+
 ⚠️ Erro que sobra é esperado quando a releitura não se prova (portal que gera bytes diferentes a
 cada download, anexo sem cópia no Storage): o `reprocess_message` lista os ids preservados. No
 `retry`, e-mail com anexo vindo de **link** nunca perde o erro do e-mail nem o `erro_api` (link que
@@ -75,6 +79,9 @@ abra o arquivo) — elas são longas e mantidas junto do código, então não di
 preenche rota/peso/frete em linha que já existe em `fiscal_document`. Rodá-lo antes do
 `backfill_fiscal_documents.py` não dá erro — simplesmente não encontra o que atualizar e reporta
 `chave sem registro`, o que se lê como "não havia dado" em vez de "faltou o passo anterior".
+Ele é idempotente, rebaixa todos os PDFs fiscais (leva minutos) e **precisa do `.venv`** ou de um
+ambiente com `pdfplumber`. Rode quando houver CT-e de fatura com `content_source` nulo:
+`SELECT count(*) FROM fiscal_document WHERE content_source IS NULL AND sender_email = 'webmail@braspress.com' AND received_at > '2026-08-12'`.
 
 🔴 **Reprocessar e-mail que JÁ TEM contas remaneja os ids.** O sufixo `#N` do `gmail_message_id` é
 **posicional** (ordem dos anexos) e `register_financial` faz **UPSERT** por essa chave: se a
