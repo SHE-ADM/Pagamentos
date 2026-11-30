@@ -23,6 +23,8 @@ import {
   withChartAccountJoin,
   listUsedChartAccountDescriptions,
   SELECT_WITH_EMBEDS,
+  parseAccountIdSearch,
+  getFinancialAccountControl,
 } from './supabase';
 
 describe('parsePaginationTotal', () => {
@@ -171,6 +173,81 @@ describe('applyFinancialFilters — busca inclui classificação contábil', () 
     });
     expect(params.get('amount')).toBe('eq.167.15');
     expect(params.get('or')).toBeNull();
+  });
+});
+
+describe('parseAccountIdSearch', () => {
+  it('aceita um ID ou uma lista, com ou sem # nos demais', () => {
+    expect(parseAccountIdSearch('#75')).toEqual([75]);
+    expect(parseAccountIdSearch('  # 75 ')).toEqual([75]);
+    expect(parseAccountIdSearch('#75, #83, #233')).toEqual([75, 83, 233]);
+    expect(parseAccountIdSearch('#75,83;233 2769')).toEqual([75, 83, 233, 2769]);
+  });
+
+  it('tolera a lista ainda sendo digitada e remove repetidos', () => {
+    expect(parseAccountIdSearch('#75, #')).toEqual([75]);
+    expect(parseAccountIdSearch('#75, #75')).toEqual([75]);
+  });
+
+  it('sem "#" no início não é busca por ID (número segue como texto e valor)', () => {
+    expect(parseAccountIdSearch('75')).toBeNull();
+    expect(parseAccountIdSearch('Nota #75')).toBeNull();
+    expect(parseAccountIdSearch('R$ 75')).toBeNull();
+  });
+
+  it('um pedaço inválido invalida a lista inteira, em vez de sumir em silêncio', () => {
+    expect(parseAccountIdSearch('#75, abc')).toBeNull();
+    expect(parseAccountIdSearch('#75-83')).toBeNull();
+    expect(parseAccountIdSearch('#0')).toBeNull();
+    expect(parseAccountIdSearch('#99999999999')).toBeNull();
+    expect(parseAccountIdSearch('#')).toBeNull();
+    expect(parseAccountIdSearch('')).toBeNull();
+  });
+});
+
+describe('applyFinancialFilters — busca por ID', () => {
+  it('"#…" filtra só pelo ID, sem or textual nem valor', () => {
+    const params = new URLSearchParams();
+    applyFinancialFilters(params, { supplier: '#75, #83' }, {
+      supplierIds: [1],
+      costCenterIds: [3],
+      chartAccountIds: [33],
+    });
+    expect(params.get('id')).toBe('in.(75,83)');
+    expect(params.get('or')).toBeNull();
+    expect(params.get('amount')).toBeNull();
+  });
+
+  it('os demais filtros continuam valendo junto do ID', () => {
+    const params = new URLSearchParams();
+    applyFinancialFilters(params, { supplier: '#75', statusId: STATUS_ID_PAGO });
+    expect(params.get('id')).toBe('in.(75)');
+    expect(params.get('status_id')).toBe(`eq.${STATUS_ID_PAGO}`);
+  });
+
+  it('número sem "#" não vira filtro de ID', () => {
+    const params = new URLSearchParams();
+    applyFinancialFilters(params, { supplier: '75' });
+    expect(params.get('id')).toBeNull();
+    expect(params.get('or')).toContain('amount.eq.75');
+  });
+});
+
+describe('getFinancialAccountControl — busca por ID (call site executado)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('faz uma única consulta, sem procurar fornecedor nem classificação', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response('[]', { status: 200, headers: { 'Content-Range': '*/0' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getFinancialAccountControl({ supplier: '#75, #233' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(url.pathname).toContain('financial_account_control');
+    expect(url.searchParams.get('id')).toBe('in.(75,233)');
   });
 });
 
