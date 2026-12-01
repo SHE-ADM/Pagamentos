@@ -40,3 +40,5 @@ Nenhum.
 
 Gates após a correção: pytest 2607 (+9) · paridade 34/34 após `--update` do manifesto.
 Pendente do usuário: copiar `read_emails.py`, `febraban.py` e o manifesto para a produção. Nada foi commitado.
+
+Atualização posterior (2026-12-01): a cópia para a produção foi feita pelo usuário, com paridade 34/34 e hashes conferidos (ver `docs/deploy/historico-deploys.md`, 5º deploy).
