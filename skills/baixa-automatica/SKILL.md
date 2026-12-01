@@ -78,7 +78,9 @@ py -3 skills\baixa-automatica\scripts\run.py             # aplica as duas regras
   gravar.
 - Sem dependência Python nova — usa `urllib` (stdlib) + `python-dotenv` (já instalado).
 - Exit code `0` = as duas regras aplicadas com sucesso; `≠ 0` = falha operacional em
-  pelo menos uma → o wrapper `.ps1` marca a tarefa vermelha + grava no Event Log.
+  pelo menos uma → o wrapper `.ps1` marca a tarefa vermelha + grava no Event Log
+  (`Pagamentos-Baixa`, EventId 1004). O mesmo vale quando o script nem chega a rodar
+  (Python não encontrado, outra execução em andamento): exit 1, nunca 0.
 
 ## Configuração
 

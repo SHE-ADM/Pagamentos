@@ -28,17 +28,50 @@ $LOG_RETENTION_DAYS = 30   # logs mais antigos que isso são removidos
 $DAYS_BACK    = $Days       # janela de busca no IMAP; dedup impede reprocessamento
 
 # ---------------------------------------------------------------------------
+# Logging — definido ANTES da detecção do Python para garantir registro de erros
+# ---------------------------------------------------------------------------
+New-Item -ItemType Directory -Force -Path $LOG_DIR | Out-Null
+
+$LOG_FILE    = Join-Path $LOG_DIR "reader_$(Get-Date -Format 'yyyyMMdd').log"
+$STDOUT_TMP  = Join-Path $LOG_DIR "_stdout.tmp"
+$STDERR_TMP  = Join-Path $LOG_DIR "_stderr.tmp"
+
+function Write-Log {
+    param([string]$Message)
+    $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message"
+    Add-Content -Path $LOG_FILE -Value $line -Encoding UTF8
+    Write-Host $line
+}
+
+# Registra a falha no Event Log; sem permissão para criar a origem, deixa o aviso no log.
+function Write-FailureEvent {
+    param([string]$Message, [int]$EventId = 1001)
+    try {
+        $src = "Pagamentos-EmailReader"
+        if (-not [System.Diagnostics.EventLog]::SourceExists($src)) {
+            [System.Diagnostics.EventLog]::CreateEventSource($src, "Application")
+        }
+        Write-EventLog -LogName Application -Source $src -EventId $EventId `
+            -EntryType Error -Message $Message -ErrorAction Stop
+    } catch {
+        Write-Log "Aviso: nao foi possivel gravar no Event Log do Windows: $_"
+    }
+}
+
+# ---------------------------------------------------------------------------
 # Localiza Python
 # ---------------------------------------------------------------------------
 $PYTHON = $null
 
 # Verifica se um executável Python é o build free-threaded (3.14t) — incompatível com pdfplumber
 function Test-PythonUsable {
-    param([string]$Exe, [string[]]$Args)
+    # NÃO nomear o parâmetro $Args: é variável automática e chegaria vazio, testando o
+    # Python padrão em vez da versão pedida.
+    param([string]$Exe, [string[]]$ExeArgs)
     try {
-        $ver = & $Exe @Args -c "import sys; print(sys.version)" 2>$null
+        $ver = & $Exe @ExeArgs -c "import sys; print(sys.version)" 2>$null
         if ($ver -match "experimental free-threading") { return $false }
-        $ok = & $Exe @Args -c "import pdfplumber" 2>$null
+        $ok = & $Exe @ExeArgs -c "import pdfplumber" 2>$null
         return $LASTEXITCODE -eq 0
     } catch { return $false }
 }
@@ -86,24 +119,10 @@ if (-not $PYTHON) {
 }
 
 if (-not $PYTHON) {
-    Write-Error "Python compatível não encontrado (pdfplumber importável). Instale Python 3.12 em python.org e re-execute setup-task.ps1."
+    $detail = "ERRO: Python compatível não encontrado (pdfplumber importável). Instale Python 3.12 em python.org e re-execute setup-task.ps1."
+    Write-Log $detail
+    Write-FailureEvent "$($MyInvocation.MyCommand.Name): $detail Verifique $LOG_DIR"
     exit 1
-}
-
-# ---------------------------------------------------------------------------
-# Logging
-# ---------------------------------------------------------------------------
-New-Item -ItemType Directory -Force -Path $LOG_DIR | Out-Null
-
-$LOG_FILE    = Join-Path $LOG_DIR "reader_$(Get-Date -Format 'yyyyMMdd').log"
-$STDOUT_TMP  = Join-Path $LOG_DIR "_stdout.tmp"
-$STDERR_TMP  = Join-Path $LOG_DIR "_stderr.tmp"
-
-function Write-Log {
-    param([string]$Message)
-    $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message"
-    Add-Content -Path $LOG_FILE -Value $line -Encoding UTF8
-    Write-Host $line
 }
 
 # Remove logs mais antigos que LOG_RETENTION_DAYS
@@ -135,20 +154,32 @@ Write-Log "Python : $PYTHON"
 Write-Log "Script : $SCRIPT"
 Write-Log "Janela : --days $DAYS_BACK"
 
-# Limpa temporários de execução anterior
-foreach ($f in @($STDOUT_TMP, $STDERR_TMP)) {
-    if (Test-Path $f) { Remove-Item $f -Force }
+# Aspas obrigatórias: Start-Process não protege argumento com espaço (ex.: "Contas a pagar").
+# Os temporários têm nome fixo de propósito: com uma execução em andamento eles estão
+# abertos, a remoção falha e a segunda execução para aqui. Sem este desvio o processo
+# sairia com código 0 (ExitCode nulo) quando o Python nem chegasse a iniciar.
+try {
+    foreach ($f in @($STDOUT_TMP, $STDERR_TMP)) {
+        if (Test-Path $f) { Remove-Item $f -Force -ErrorAction Stop }
+    }
+
+    $proc = Start-Process `
+        -FilePath         $PYTHON `
+        -ArgumentList     ($PYTHON_ARGS + @("`"$SCRIPT`"", "--days", $DAYS_BACK)) `
+        -WorkingDirectory $PROJECT_ROOT `
+        -RedirectStandardOutput $STDOUT_TMP `
+        -RedirectStandardError  $STDERR_TMP `
+        -NoNewWindow -Wait -PassThru -ErrorAction Stop
+} catch {
+    $detail = "ERRO: nao foi possivel iniciar a leitura de e-mails (outra execucao em andamento?): $_"
+    Write-Log $detail
+    Write-Log "===== CRASH / ERRO (exit: 1) ====="
+    Write-FailureEvent "$($MyInvocation.MyCommand.Name): $detail Verifique $LOG_DIR"
+    exit 1
 }
 
-$proc = Start-Process `
-    -FilePath        $PYTHON `
-    -ArgumentList    ($PYTHON_ARGS + @($SCRIPT, "--days", $DAYS_BACK)) `
-    -WorkingDirectory $PROJECT_ROOT `
-    -RedirectStandardOutput $STDOUT_TMP `
-    -RedirectStandardError  $STDERR_TMP `
-    -NoNewWindow -Wait -PassThru
-
-$EXIT = $proc.ExitCode
+# ExitCode ausente nunca conta como sucesso.
+$EXIT = if ($null -ne $proc -and $null -ne $proc.ExitCode) { $proc.ExitCode } else { 1 }
 
 # Grava stdout no log diário
 if (Test-Path $STDOUT_TMP) {
@@ -191,19 +222,7 @@ if ($EXIT -eq 0) {
     }
     Write-Log "===== CRASH / ERRO (exit: $EXIT) ====="
     Write-Log $detail
-
-    # Registra no Event Log do Windows para rastreamento centralizado
-    try {
-        $src = "Pagamentos-EmailReader"
-        if (-not [System.Diagnostics.EventLog]::SourceExists($src)) {
-            [System.Diagnostics.EventLog]::CreateEventSource($src, "Application")
-        }
-        Write-EventLog -LogName Application -Source $src -EventId $eventId `
-            -EntryType Error `
-            -Message "read_emails.py terminou com exit code $EXIT em $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'). $detail"
-    } catch {
-        Write-Log "Aviso: nao foi possivel gravar no Event Log do Windows: $_"
-    }
+    Write-FailureEvent "read_emails.py terminou com exit code $EXIT em $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'). $detail" -EventId $eventId
 }
 
 exit $EXIT

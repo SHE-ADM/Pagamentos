@@ -254,7 +254,16 @@ Firebird (VW_PSQ_FIN_REC_BAN + _004)  →  run.py  →  SMTP Locaweb
   sem cobrança. O **`com.` esquecido** (`yahoo.br` → `yahoo.com.br`, 244621-D) também é erro, só
   com rótulo de provedor EXATO; a forma curta (`_MISSING_COM_SUFFIXES`) é **derivada** de
   `_GENERIC_SUFFIXES`, nunca uma 2ª lista.
-- **Entregabilidade (fora do código):** SPF ✅ · DMARC `p=none` · **DKIM a configurar**.
+- 🔴 **A janela é de 7 dias** (`VCT_DATA >= CURRENT_DATE - 7`): título sem e-mail (ou com falha
+  persistente) deixa de ser lido no 8º dia após o vencimento, sem aviso próprio de saída. A ação
+  sobre o erro tem de acontecer dentro da janela.
+- **Conferir uma execução:** a linha `Resumo:` do log (`total = enviados + pulados + erros`) contra
+  as linhas do dia em `cobranca_envios_log` e `cobranca_erros_log`. A contagem do Firebird
+  reconsultada depois pode ser menor (pagamento ou prorrogação após o envio). `cobranca_erros_log`
+  não tem UNIQUE: o mesmo título sem e-mail ganha uma linha por execução, então conte por
+  `document_id`, não por linha.
+- **Entregabilidade (fora do código):** SPF, DKIM e Return Path conferidos — estado e validação em
+  `skills/cobranca-vencidos/references/env_reference.md`.
 
 ## Backup do Supabase — terceiro pipeline, de INFRA
 
@@ -302,14 +311,32 @@ Cinco tarefas na pasta `\Sheild\` (produção `C:\Sheild\API\Pagamentos`):
 
 | Tarefa | Frequência | Wrapper | Event Log |
 |---|---|---|---|
-| Email Reader | 5 min | `run_reader.ps1` | — |
-| Cobrança Vencidos | 10:00 | `run_cobranca.ps1` | `Pagamentos-Cobranca` |
+| Email Reader | 5 min | `run_reader.ps1` | `Pagamentos-EmailReader` (1001; 1002 = exit 3, API indisponível) |
+| Cobrança Vencidos | 10:00 | `run_cobranca.ps1` | `Pagamentos-Cobranca` (1002) |
 | Backup Supabase | 02:00 | `run_backup.ps1` | `Pagamentos-Backup` (1003) |
-| Baixa Automática | 08:00 | `run_baixa.ps1` | `Pagamentos-Baixa` |
+| Baixa Automática | 08:00 | `run_baixa.ps1` | `Pagamentos-Baixa` (1004) |
 | Gatilhos Roadmap | dia 1, 07:00 | `run_gatilhos.ps1` | `Pagamentos-Gatilhos` (1005) |
 
-- Os wrappers detectam Python com `pdfplumber` (ordem `py -3.12`, `-3.13`, `-3.11`, `-3.10`, `-3`,
-  PATH) e mantêm log diário com retenção de 30 dias.
+- Os wrappers procuram o Python na ordem `py -3.12`, `-3.13`, `-3.11`, `-3.10`, `-3`, PATH e pastas
+  padrão do instalador; **só o do leitor exige `pdfplumber`** na versão escolhida. Log com retenção
+  de 30 dias (gatilhos: um por mês, 400 dias).
+- **Falha antes de o script rodar** (Python não encontrado, processo que não inicia) grava no log e
+  no Event Log e sai com **1** — nunca 0. Uma 2ª execução simultânea pelo wrapper para nesse mesmo
+  desvio (os temporários têm nome fixo); os gatilhos usam temporários por processo e a permitem.
+  Guarda: `tests/test_scheduler_runners_ps1.py`.
+- **Validar wrapper copiado:** `.\scheduler\run_<nome>.ps1 -DryRun` (cobrança, backup, baixa,
+  gatilhos). 🔴 O leitor **não tem** `-DryRun` no wrapper: a prova é a próxima execução agendada
+  terminar em `Fim OK (exit: 0)` em `logs\scheduler\reader_AAAAMMDD.log`.
+- **Conferir horário e último resultado** — `Get-ScheduledTaskInfo` não aceita curinga no nome;
+  passe pela `Get-ScheduledTask`. 🔴 O horário da tabela é o do `setup-*-task.ps1`; o gatilho
+  **registrado** pode divergir (backup estava em 01:00 até 2026-12-01):
+
+  ```powershell
+  Get-ScheduledTask -TaskPath "\Sheild\" -TaskName "*Pagamentos*" |
+    Get-ScheduledTaskInfo | Format-Table TaskName, LastRunTime, NextRunTime, LastTaskResult
+  Get-ScheduledTask -TaskPath "\Sheild\" -TaskName "*Pagamentos*" |
+    ForEach-Object { $_.TaskName; $_.Triggers | Format-List StartBoundary, DaysInterval, Enabled }
+  ```
 - **Produção NÃO é clone git** — é um deploy mínimo (`scheduler\` + `skills\` + `.env` + `data\` +
   `logs\`). Os `.ps1` usam caminhos relativos a `$PSScriptRoot`, então funcionam sem ajuste.
 - **Coexistem com outras tarefas em `\Sheild\`** (API B2B etc.) — os scripts de Agendador usam

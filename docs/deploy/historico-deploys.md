@@ -1,5 +1,38 @@
 # Histórico de deploys
 
+## 2026-12-01 (3º) — Runners do leitor, backup, baixa e gatilhos
+
+`run_reader.ps1`, `run_backup.ps1`, `run_baixa.ps1`, `run_gatilhos.ps1` + manifesto, copiados pelo
+usuário. `check_deploy_parity.py` 34/34 e SHA-256 conferido na produção contra o DEV
+(`60acdf5a373f` leitor, `8f05d58cfaea` backup, `bf31a8290747` baixa, `5115e8e4a176` gatilhos,
+`57822c840387` manifesto). `-DryRun` com exit 0: backup (`pg_dump` 18.4, 2.551 objetos no bucket),
+baixa (0 contas a baixar, 0 a marcar como vencidas) e gatilhos (7 medidos, 0 falhas, nada gravado).
+As tarefas agendadas não precisaram ser registradas de novo.
+
+**O que foi ao ar:** a mesma correção de inicialização da cobrança; no leitor, a detecção passa a
+testar a versão de Python pedida (o parâmetro `$Args` chegava vazio).
+**Leitor com o wrapper novo:** as agendadas das 14:05 e 14:10 terminaram com exit 0
+(`LastTaskResult` 0), com a próxima prevista para 14:15.
+**Não conferido:** execução agendada de backup, baixa e gatilhos com os wrappers novos (só
+`-DryRun`) e os caminhos de falha na produção.
+**Ajuste na mesma data:** o gatilho do backup estava em 01:00 (início em 04/07/2026; causa não
+identificada) e o usuário o mudou para 02:00 com `Set-ScheduledTask`; gatilho conferido
+(`2026-12-01T02:00:00-03:00`, diário, habilitado).
+
+## 2026-12-01 (2º) — Wrapper da cobrança
+
+`run_cobranca.ps1` + `email_sender.py` (só comentário) + manifesto, copiados pelo usuário.
+`check_deploy_parity.py` 34/34 e SHA-256 conferido na produção contra o DEV (`81befb7ec848`
+`run_cobranca.ps1`, `2a3476265e15` `email_sender.py`, `23d070782aa4` manifesto).
+`run_cobranca.ps1 -DryRun` com exit 0: `SHE-ERP.FDB`, 72 títulos, 7 sem e-mail, 0 operacional.
+A tarefa agendada não precisou ser registrada de novo.
+
+**O que foi ao ar:** falta do Python ou falha ao iniciar o processo grava no log e no Event Log e
+sai com 1; caminho do script entre aspas.
+**Origem:** defeitos achados ao revisar a documentação da cobrança, reproduzidos por teste que
+executa o wrapper antes de corrigir.
+**Não conferido:** envio real pelo wrapper novo e os caminhos de falha na produção.
+
 ## 2026-12-01 — Banco Firebird da cobrança: `SHE-ERP.fdb`
 
 Troca de configuração, sem cópia de código: `FB_DATABASE` passou de `OTIMOTEX.FDB` para
@@ -14,8 +47,18 @@ de consulta da cobrança, o antigo devolveu 54 títulos (R$ 64.698,53) e o novo,
 `PAGO VENCIDO`; 29 só no novo, vencidos em 26/11 e `A VENCER` no antigo. O último pagamento era de
 30/11 no antigo e de 01/12 no novo. **A causa da diferença nos 29 não foi identificada.**
 
-**Não conferido:** execução da cobrança em produção com o banco novo, `--dry-run` completo e
-comparação com o histórico de envios.
+**1ª execução em produção (2026-12-01, 10:00 às 10:12) — conferida** pelo log enviado pelo usuário
+e, somente leitura, pelo Supabase e pelo Firebird: conexão em `SHE-ERP.FDB`, exit 0, 73 títulos,
+25 enviados (R$ 45.951,02, todos vencidos em 26/11, 25 registros distintos em
+`cobranca_envios_log`), 41 pulados, 7 `email_ausente` (R$ 13.615,70), 0 erro operacional e aviso de
+falha enviado a 2 de 2 representantes. Enviado significa aceito pelo relay, não entregue.
+
+Na reconsulta posterior o Firebird devolveu 72 títulos (R$ 108.776,27): o 249801-F, enviado às
+10:03, constava `PRORROGADO` para 26/12, com status atualizado às 10:42. Os outros 24 enviados
+seguiam vencidos, com o mesmo valor e vencimento.
+
+**Não conferido:** entrega nas caixas dos destinatários. A causa da diferença nos 29 segue em
+aberto.
 
 ## 2026-11-30 (2º) — Guia identificada só pelo assunto (11ª cópia)
 
