@@ -1,5 +1,17 @@
 # Histórico de deploys
 
+## 2026-12-01 (4º) — Fator adiantado pelo emissor
+
+`febraban.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34 e SHA-256
+conferido na produção contra o DEV (`f5b57707600f` `febraban.py`, `df1a21220bc9` manifesto). Sem
+dependência nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** a data impressa prevalece quando está exatamente 1 dia antes do fator do
+código de barras e é posterior à emissão.
+**Origem:** contas 2838-2841, com vencimento impresso no dia 23 e fator do dia 24; os dados foram
+corrigidos no banco na mesma data.
+**Não conferido:** nenhum boleto real com esse defeito processado desde a cópia.
+
 ## 2026-12-01 (3º) — Runners do leitor, backup, baixa e gatilhos
 
 `run_reader.ps1`, `run_backup.ps1`, `run_baixa.ps1`, `run_gatilhos.ps1` + manifesto, copiados pelo

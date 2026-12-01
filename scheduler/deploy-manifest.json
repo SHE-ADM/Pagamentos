@@ -26,13 +26,13 @@
     "skills/cobranca-vencidos/scripts/send_core.py": "f9a289046a4ef52f222e94c979b5a8f129f51ddf1fb0a1f9899fe1fec90ea8d1",
     "skills/cobranca-vencidos/scripts/supabase_log.py": "8aab181234cecb0dc0b6f2df6413837a96d7017c8a968cd3062536cf867a657a",
     "skills/cobranca-vencidos/scripts/template.py": "ed0a2b31faf914fa3bfd855d958452efb3d4cfee64445afef196e1d4d8dbce38",
-    "skills/email-reader/scripts/read_emails.py": "5556fb31e42da794fc124503baecd118365183e7118124fa8c9f366872303598",
+    "skills/email-reader/scripts/read_emails.py": "9b7852491d7e6b627b633d33067baf627a6fa85aee4163e49aeed92ae1a2c8eb",
     "skills/email-reader/scripts/reader_alert.py": "b51c7120d1a05ef79867764bb381fa86b3d0ff02369629b79982670e396d59e7",
     "skills/pdf-contas-pagar/scripts/alura_fiscal.py": "cb1ada88e4d296367b084d738ec94737fff0ce6d332d385b3144cb2220334c02",
     "skills/pdf-contas-pagar/scripts/cte_content.py": "1877e67b3009552785430b4230cc799ce2632f78764d1c24adacde97377aec29",
     "skills/pdf-contas-pagar/scripts/docx_content.py": "21fc2a5dd2d787788bd0c6a56c71e6506aaa5ddb93110eeb96d2c7b456ef0cb4",
     "skills/pdf-contas-pagar/scripts/extract_pdf.py": "f1e5e2f2a7a8565bff21ec09c8f6ab963afa4241b5fef9624ca782c6beae7c98",
-    "skills/pdf-contas-pagar/scripts/febraban.py": "14cd8f9278c5120947bcb43bacf282969d2b2074ed07358993b4e0f31caccd71",
+    "skills/pdf-contas-pagar/scripts/febraban.py": "2178e1b1708a2c0405c8ed16b470ba9c6e88a8f3a2b944659a9454183873174c",
     "skills/pdf-contas-pagar/scripts/fiscal_key.py": "2a6e34f3e849960d26725f7b2aedd9c1d7d23f2e1af6d067a71ebf3fd90b9994",
     "skills/roadmap-gatilhos/scripts/run.py": "17219c1f5a87c066499328c1cff94b70647c14716ac8c55b9e173155e63b5966"
   }

@@ -720,8 +720,9 @@ inalcançável. Bias: **preservar a conta** — perda silenciosa é pior que lin
 🔴 **O FATOR É AUTORITATIVO, MENOS CONTRA PRORROGAÇÃO E PRAZO DE GUIA**, por política **única**
 (`febraban.barcode_due_date_supersedes`) nos DOIS call sites — a rede do `register_financial` é a
 ÚLTIMA a falar (6 contas + a 1029). Ele vence se a data lida falta, é anterior à emissão ou ao
-fator, é a **inversão dia/mês** dele (435) ou está **>60 dias** depois; senão vence a **IMPRESSA**,
-com ressalva. 🔴 **Guia de tributo** (`is_tax_guide`): lida ANTES do fator = prazo legal, vence (1757),
+fator (**salvo 1 dia antes E depois da emissão**: fator adiantado pelo emissor, 2839; a reemissão não o desfaz), é a
+**inversão dia/mês** dele (435) ou está **>60 dias** depois; senão vence a **IMPRESSA**, com
+ressalva. 🔴 **Guia de tributo** (`is_tax_guide`): lida ANTES do fator = prazo legal, vence (1757),
 inclusive quando só o ASSUNTO a reclassifica (a gravação a relê da nota "corrigido"). Gates: valor ==
 `amount` (463), `venc >= emissão` (473/474); `ref_date` = do **documento**; **fator 0 = à vista**; 🔴 **PRESUMIDO: fator vence sempre**.
 

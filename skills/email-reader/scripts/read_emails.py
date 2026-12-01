@@ -426,6 +426,30 @@ def _barcode_was_discarded(processing_notes: str | None) -> bool:
     return "Código de barras descartado" in (processing_notes or "")
 
 
+def _is_factor_echo(dup: dict, payload: dict) -> bool:
+    """A 2a leitura do MESMO boleto so repete o fator 1 dia a frente da data impressa gravada?
+
+    Barcode identico + data nova == fator + a frente da gravada por no maximo o desvio do emissor
+    (`febraban.reissue_echoes_emitter_skew`). Sem a guarda a dedup regravava o vencimento como
+    "reemissao", ate de conta paga. Politica na canonica; sem ela, cai no comportamento anterior.
+    Falha ao derivar o fator => False (nunca derruba a gravacao)."""
+    barcode = (payload.get("barcode") or "").strip()
+    if not barcode or barcode != (dup.get("barcode") or "").strip():
+        return False
+    derive = _febraban_fn("authoritative_barcode_due_date")
+    echoes = _febraban_fn("reissue_echoes_emitter_skew")
+    if derive is None or echoes is None:
+        return False
+    try:
+        factor = derive(barcode, payload.get("amount"),
+                        payload.get("issue_date") or payload.get("extracted_at"),
+                        issue_date=payload.get("issue_date"))
+        return bool(echoes(dup.get("due_date"), payload.get("due_date"), factor))
+    except Exception:
+        log.exception("  [DEDUP] falha ao conferir eco do fator — tratado como reemissao")
+        return False
+
+
 def _apply_barcode_due_date(payload: dict) -> None:
     """Rede de seguranca UNIVERSAL do vencimento pelo FATOR do codigo de barras, no choke point
     de gravacao (register_financial): cobre os caminhos que NAO passam pelo extract_pdf — o
@@ -8080,7 +8104,8 @@ def extract_and_store_accounts(saved_pdfs: list, message_id: str,
                               and (not new_barcode
                                    or new_barcode == (dup.get("barcode") or "").strip()))
             # ISO 'YYYY-MM-DD' compara corretamente como string.
-            if new_due and not same_fixed_doc and (not old_due or str(new_due) > str(old_due)):
+            if (new_due and not same_fixed_doc and not _is_factor_echo(dup, payload)
+                    and (not old_due or str(new_due) > str(old_due))):
                 ctrl.update_financial(dup["id"], {
                     "due_date":       new_due,
                     "barcode":        new_barcode,
