@@ -50,6 +50,9 @@ export const supplierSchema = z.object({
   chart_account_id: z.number().int().default(0),
   cost_center: costCenterEmbeddedSchema.optional(),
   chart_account: chartAccountEmbeddedSchema.optional(),
+  // Migration 158 — na INCLUSÃO de conta, plano e centro vêm da conta de mesmo valor (trigger
+  // no banco, que sobrepõe o que o cliente enviar). Só leitura: fora de create/update.
+  classification_by_amount: z.boolean().optional(),
   // Contatos (migration 082) — telefone/WhatsApp/chave PIX, 2 slots cada.
   phone_ddd1: z.string().nullable(),
   phone1: z.string().nullable(),
