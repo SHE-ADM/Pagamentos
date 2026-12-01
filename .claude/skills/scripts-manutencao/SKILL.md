@@ -73,6 +73,22 @@ status (exceção no log) e o `email_control` não foi alterado.
 abra o arquivo) — elas são longas e mantidas junto do código, então não divergem. O que segue aqui
 é só o que **não** cabe numa docstring: ordem entre scripts e riscos de operação.
 
+⚠️ **`reprocess_classification_overrides.py` altera contas existentes por UPDATE**, então a trigger da
+classificação pelo valor (158/159, `BEFORE INSERT`) não o intercepta: uma conta do sk 1204 cujo
+assunto ou tipo case regra de tributo ou transporte seria reclassificada. Confira no `--dry-run`: cada
+linha de conta mostra o `sk`. O script **pula a cadeia de reembolso** (sk 1262) e só grava o cadastro
+de um fornecedor quando a conta **mais recente não cancelada** dele que casa uma regra muda.
+Fornecedor de funcionário é relatado à parte (a 070 não guarda classificação). Falha ao ler ou gravar o
+cadastro retém as contas dele e sai com exit 1 (reexecute, inclusive se falhar no `--dry-run`).
+
+🔴 **As contas 1624, 1627, 1633, 1669, 1713, 1714, 1758 e 1855 são excluídas pelo próprio script**
+(`_HELD_ACCOUNT_IDS`; DAR/DARE do sk 1354; decisão do usuário em 2026-11-30: não reclassificar).
+Estavam no plano 34 (ICMS a Recolher), e a regra proporia o 49 (Taxas Estaduais a Recolher) para as
+seis primeiras, sem assunto, e o 11 (ICMS Importação a Recolher) para a 1758 e a 1855. A saída lista
+as excluídas que a regra mudaria; elas não definem o cadastro do fornecedor. Retirar um id da lista
+exige confirmação contábil. ⚠️ A exclusão é por **id**: após limpeza com `RESTART IDENTITY`, esvazie a
+lista. Fora dela não há filtro: a execução altera tudo o que o `--dry-run` listar.
+
 ## Ordem importa
 
 **Chave fiscal antes do conteúdo do CT-e.** `backfill_cte_content.py` só faz **UPDATE**: ele
