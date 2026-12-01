@@ -342,11 +342,20 @@ class JanelaTest(unittest.TestCase):
         return summary["criteria"]
 
     @staticmethod
-    def _ha_cinco_dias():
-        """Instante de 5 dias atrás (meio-dia UTC) e o `SINCE` que ele produz."""
-        recebido = (datetime.now(timezone.utc) - timedelta(days=5)).replace(hour=12, minute=0)
-        dia = R._local_day(recebido.isoformat()) - timedelta(days=R.SINCE_MARGIN_DAYS)
-        return recebido.isoformat(), f'SINCE "{R._imap_date(dia)}"'
+    def _meio_dia_local(dias_atras: int) -> str:
+        """Meio-dia LOCAL de `dias_atras` dias atrás, como o banco entrega (ISO em UTC).
+
+        O dia parte do relógio local, o mesmo do `run_reader`: partindo de `now(utc)`, das 21h
+        à meia-noite (UTC-3) a data já era a seguinte e a janela esperada saía um dia curta.
+        """
+        dia = datetime.now().date() - timedelta(days=dias_atras)
+        return datetime(dia.year, dia.month, dia.day, 12).astimezone(timezone.utc).isoformat()
+
+    def _ha_cinco_dias(self):
+        """Instante de 5 dias atrás e o `SINCE` que ele produz."""
+        recebido = self._meio_dia_local(5)
+        dia = R._local_day(recebido) - timedelta(days=R.SINCE_MARGIN_DAYS)
+        return recebido, f'SINCE "{R._imap_date(dia)}"'
 
     @staticmethod
     def _janela_pedida():
@@ -354,9 +363,8 @@ class JanelaTest(unittest.TestCase):
 
     def _logs_da_janela(self, dias_atras: int) -> list:
         """Linhas `(nivel, texto)` sobre a janela, com a ultima leitura `dias_atras` dias atras."""
-        marca = (datetime.now(timezone.utc) - timedelta(days=dias_atras)).replace(hour=12, minute=0)
         with self.assertLogs(R.log, level="INFO") as logs:
-            self._criterio_do_run(marca=marca.isoformat())
+            self._criterio_do_run(marca=self._meio_dia_local(dias_atras))
         return [(r.levelname, r.getMessage()) for r in logs.records if "Janela" in r.getMessage()]
 
     def test_margem_sobre_a_leitura_de_ontem_nao_e_alerta(self):
