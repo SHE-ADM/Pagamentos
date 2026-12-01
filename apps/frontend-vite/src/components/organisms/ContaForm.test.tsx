@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 // Stub do SupplierSelect (react-select) — clicar seta o sk_supplier = 1.
@@ -63,7 +64,7 @@ vi.mock('../../contexts/AuthContext', () => ({
 }));
 
 import type { FinancialAccountControl } from '@sheild/shared';
-import ContaForm from './ContaForm';
+import ContaForm, { type ContaFormHandle } from './ContaForm';
 
 function setup() {
   const onSubmit = vi.fn().mockResolvedValue(undefined);
@@ -348,6 +349,165 @@ describe('ContaForm', () => {
     expect(screen.getByText('Anexos da conta')).toBeInTheDocument();
     expect(screen.getByText('ja_salvo.pdf')).toBeInTheDocument();
     expect(screen.getByLabelText('Anexar arquivos')).toBeInTheDocument();
+  });
+});
+
+// Fornecedor classificado PELO VALOR (migration 158): na inclusão quem decide é o banco.
+describe('ContaForm — classificação pelo valor', () => {
+  const MARCADO = {
+    sk_supplier: 1,
+    classification_by_amount: true,
+    cost_center_id: 5,
+    chart_account_id: 10,
+    cost_center: { cost_center_code: 'CC', cost_center_description: 'Tecnologia' },
+    chart_account: { account_code: 'AC', account_description: 'Suprimentos' },
+  };
+  const AVISO = /definidos pelo valor ao salvar/;
+
+  async function preencheELanca() {
+    await userEvent.type(screen.getByLabelText('Valor (R$)'), '7908');
+    await userEvent.selectOptions(screen.getByLabelText('Tipo de documento'), 'outro');
+    await userEvent.selectOptions(screen.getByLabelText('Tipo de pagamento'), 'pix');
+    await userEvent.click(screen.getByRole('button', { name: 'Lançar conta' }));
+  }
+
+  it('inclusão: troca os selects pelo aviso e NÃO envia o padrão do cadastro', async () => {
+    getSupplierMock.mockResolvedValue(MARCADO);
+    const { onSubmit } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    expect(await screen.findByText(AVISO)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Plano de contas')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Centro de custo')).not.toBeInTheDocument();
+    await preencheELanca();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ chart_account_id: 0, cost_center_id: 0 });
+  });
+
+  it('uma escolha feita antes do fornecedor não segue no payload', async () => {
+    getSupplierMock.mockResolvedValue(MARCADO);
+    const { onSubmit } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'set-plano' }));
+    await userEvent.click(screen.getByRole('button', { name: 'set-centro' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+    await screen.findByText(AVISO);
+
+    await preencheELanca();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ chart_account_id: 0, cost_center_id: 0 });
+  });
+
+  it('trocar para um fornecedor comum devolve os selects com o padrão dele', async () => {
+    getSupplierMock.mockResolvedValueOnce(MARCADO);
+    getSupplierMock.mockResolvedValueOnce({ ...MARCADO, classification_by_amount: false });
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+    await screen.findByText(AVISO);
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Centro de custo')).toHaveAttribute('data-value', '10'));
+    expect(screen.queryByText(AVISO)).not.toBeInTheDocument();
+  });
+
+  it('resetSupplier (lançamento em série) volta aos selects', async () => {
+    getSupplierMock.mockResolvedValue(MARCADO);
+    const ref = createRef<ContaFormHandle>();
+    render(<ContaForm ref={ref} mode="create" onSubmit={vi.fn().mockResolvedValue(undefined)} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+    await screen.findByText(AVISO);
+
+    act(() => ref.current?.resetSupplier());
+
+    expect(screen.queryByText(AVISO)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Plano de contas')).toBeInTheDocument();
+  });
+
+  it('a região de status já existe, vazia, antes de qualquer aviso', async () => {
+    getSupplierMock.mockResolvedValue(MARCADO);
+    setup();
+    const regiao = screen.getByRole('status');
+    expect(regiao).toBeEmptyDOMElement();
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    // O MESMO nó recebe o texto: é a mudança de conteúdo que o leitor de tela anuncia.
+    await waitFor(() => expect(regiao).toHaveTextContent(AVISO));
+  });
+
+  it('resposta que chega DEPOIS do resetSupplier é descartada', async () => {
+    let responde: (v: unknown) => void = () => {};
+    getSupplierMock.mockReturnValueOnce(new Promise((r) => { responde = r; }));
+    const ref = createRef<ContaFormHandle>();
+    render(<ContaForm ref={ref} mode="create" onSubmit={vi.fn().mockResolvedValue(undefined)} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    act(() => ref.current?.resetSupplier());
+    await act(async () => {
+      responde(MARCADO);
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText(AVISO)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Plano de contas')).toBeInTheDocument();
+  });
+
+  it('trocar de um fornecedor marcado para outro ainda em busca devolve os selects na hora', async () => {
+    getSupplierMock.mockResolvedValueOnce(MARCADO);
+    getSupplierMock.mockReturnValueOnce(new Promise(() => {}));
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+    await screen.findByText(AVISO);
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    expect(screen.queryByText(AVISO)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Plano de contas')).toBeInTheDocument();
+  });
+
+  it('falha de uma busca obsoleta não gera aviso', async () => {
+    let falha: (e: Error) => void = () => {};
+    getSupplierMock.mockReturnValueOnce(new Promise((_, rej) => { falha = rej; }));
+    const ref = createRef<ContaFormHandle>();
+    render(<ContaForm ref={ref} mode="create" onSubmit={vi.fn().mockResolvedValue(undefined)} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    act(() => ref.current?.resetSupplier());
+    await act(async () => {
+      falha(new Error('rede'));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    ['create', /a escolha será substituída ao salvar/],
+    ['edit', /centro de custo antes de salvar/],
+  ] as const)('falha ao carregar o fornecedor (%s): avisa e mantém os selects', async (mode, texto) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    getSupplierMock.mockRejectedValueOnce(new Error('rede'));
+    render(<ContaForm mode={mode} onSubmit={vi.fn().mockResolvedValue(undefined)} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(texto));
+    expect(screen.getByLabelText('Plano de contas')).toBeInTheDocument();
+    expect(consoleError).toHaveBeenCalled();
+
+    // Nova escolha bem-sucedida retira o aviso.
+    getSupplierMock.mockResolvedValueOnce({ ...MARCADO, classification_by_amount: false });
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
+    consoleError.mockRestore();
+  });
+
+  it('edição: a regra não se aplica — selects visíveis com o padrão do fornecedor', async () => {
+    getSupplierMock.mockResolvedValue(MARCADO);
+    const conta = { id: 9, sk_supplier: 99, cost_center_id: 0, chart_account_id: 0 } as unknown as FinancialAccountControl;
+    render(<ContaForm mode="edit" defaultValues={conta} onSubmit={vi.fn().mockResolvedValue(undefined)} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Fornecedor' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Centro de custo')).toHaveAttribute('data-value', '10'));
+    expect(screen.queryByText(AVISO)).not.toBeInTheDocument();
   });
 });
 
