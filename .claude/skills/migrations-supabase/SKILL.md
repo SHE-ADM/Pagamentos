@@ -46,7 +46,7 @@ ganhou depois de aplicada.)
 aconteceu na 131: CHECK novo aplicado, coluna gerada ainda antiga). E `CREATE TEMP TABLE …
 ON COMMIT DROP` fora de transação é destruída no commit implícito do próprio CREATE.
 
-## As sete armadilhas deste banco
+## As oito armadilhas deste banco
 
 ### 1. 🔴 GRANT sozinho não basta — sem POLICY, o papel lê ZERO linhas
 
@@ -148,6 +148,13 @@ O PostgREST corta no **"Max rows" (1.000)** e devolve **HTTP 200** — sem erro,
 produziu 68 de 172 documentos fiscais sem proveniência. Paginar com `order=id&limit&offset`
 (sem `ORDER BY` o offset pula linhas). Módulo compartilhado: `scripts/supabase_rest.py`.
 
+### 8. 🔴 `BEFORE INSERT` também roda no UPSERT
+
+O leitor grava a conta por UPSERT (`on_conflict=gmail_message_id`). A trigger `BEFORE INSERT` altera
+a linha `EXCLUDED` **antes** de o conflito ser resolvido, e o `DO UPDATE SET col = EXCLUDED.col`
+leva o valor alterado para a conta **já existente**. Regra "só na inclusão" precisa testar a chave de
+conflito e preservar a linha atual (lição da 158, corrigida na 159).
+
 ## Sonda `DO $$` — a migration verifica a si mesma
 
 Toda migration não-trivial termina com um bloco que **aborta** se o efeito não for o esperado.
@@ -177,6 +184,11 @@ Regras aprendidas:
   121 pegou o bug B1 porque todas usavam `p_min_contas` no default.
 - **Ensaie em `BEGIN … ROLLBACK`** antes de aplicar de verdade — é o jeito barato de testar DDL
   numa base compartilhada.
+- **Para provar comportamento sem tocar a base**, rode a migration num cluster PostgreSQL descartável
+  (`initdb`/`pg_ctl` de `C:\Program Files\PostgreSQL\18\bin`, só em `127.0.0.1`, com o esquema mínimo
+  das tabelas citadas), com um controle sem a correção e um mutante que a sonda tem de reprovar.
+- **Antes de `CREATE OR REPLACE` em produção**, compare `md5(prosrc)` com o corpo da migration
+  anterior: diferença significa que a função foi alterada por fora.
 - ⚠️ **Nunca `TRUNCATE` a tabela real para testar trigger de TRUNCATE**: ele toma ACCESS
   EXCLUSIVE até o fim da transação e bloquearia o pipeline a cada reexecução. Prove a lógica numa
   tabela TEMP e o *binding* pelo catálogo.

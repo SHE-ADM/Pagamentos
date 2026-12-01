@@ -45,6 +45,9 @@ decoração que a regra de teste do projeto proíbe. A cobertura real desses mod
   > resolve** (medido — não repetir a tentativa). O `name` renderiza um input **OCULTO**; o campo
   > visível continua exatamente como estava. Vale para `ChartAccountSelect`, `CostCenterSelect`
   > e `SupplierSelect`.
+- **Região viva (`role="status"`) fica SEMPRE montada e recebe o texto depois** — inserida já com o
+  conteúdo, o leitor de tela pode não anunciá-la. Vazia, use `sr-only` (não `hidden`, que a tira da
+  árvore de acessibilidade). Referência: aviso de classificação do `ContaForm`.
 - **Contraste:** texto normal ≥ **4.5:1**, texto grande/ícone de UI ≥ **3:1**. Controle
   desabilitado é isento (1.4.3).
 - **Em superfície escura** (`bg-sidebar`), texto **claro**: `slate-300/400`, nunca `slate-500/600`

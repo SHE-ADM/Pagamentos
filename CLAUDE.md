@@ -801,7 +801,7 @@ Catálogo dos tipos e os casos que originaram cada regra:
   E o **CEDENTE do boleto vence o EMITENTE do CT-e** em fatura de transporte agregada.
 - **Classificação contábil FORÇADA para guias tributárias** (por tipo/contexto do imposto, não pelo
   fornecedor) tem precedência máxima e faz write-back no `supplier` — exceto OTIMOTEX, funcionário
-  e os `sk_supplier` excluídos.
+  e os `sk_supplier` excluídos. Na CONTA, a trigger do fornecedor classificado pelo valor (158) vence.
 - **Acrônimo de tributo no ASSUNTO sobrepõe a classificação do PDF/corpo** (DAR/DARE × GARE × GNRE
   são visualmente quase idênticas).
 - 🔴 **`dar / dare` é UMA entrada, não duas** (133) — DAR e DARE nomeiam a mesma guia estadual e o
@@ -1023,6 +1023,12 @@ banco separado no deploy.
 | `status` | Dimensão de situação (ids 1..10) = domínio de `status_id`. **Preservar** |
 | `user_group` | Catálogo de grupos + as **duas flags ortogonais**. Editado só via Supabase. **Preservar** |
 | `cobranca_envios_log` / `cobranca_erros_log` | Logs da cobrança. `document_id` UNIQUE no primeiro = chave de dedup; o segundo **sem** UNIQUE (reprocessável). Alvo de limpeza |
+
+🔴 **`supplier.classification_by_amount` é EXCLUSIVA do sk 1204 (Ricardo Santos): quem classifica a conta
+NOVA é a trigger da 158**, no e-mail e no manual — copia o par da conta de mesmo valor criada por
+último (não cancelada) ou grava 0/0, **sobrepondo o enviado** — inclusive a classificação forçada
+(o write-back no cadastro segue). Só inclusão: o UPSERT de reprocessamento preserva o par da conta
+existente (159). A regra não se duplica em Python nem TS; o `ContaForm` troca os selects por aviso.
 
 🔴 **`status_id` é a FONTE ÚNICA da situação** — a coluna `status` (texto) foi removida (069). O
 nome de exibição vem do embed `status_dim`. A trigger `fn_set_status_from_due_date` grava 3/2 a

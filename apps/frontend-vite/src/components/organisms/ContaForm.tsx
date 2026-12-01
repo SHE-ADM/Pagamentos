@@ -24,6 +24,7 @@ import AttachmentPicker from '../molecules/AttachmentPicker';
 import ContaAttachments from './ContaAttachments';
 import { todayISO } from '../../lib/format';
 import { getSupplier } from '../../services/suppliers';
+import { cn } from '../../lib/cn';
 import { useCompanyOptions } from '../../hooks/useCompanyOptions';
 import { useDefaultSkCompany, SK_COMPANY_DEFAULT } from '../../hooks/useDefaultSkCompany';
 
@@ -106,6 +107,17 @@ function toFormValues(c?: FinancialAccountControl): ContaFormValues {
 
 const blankToNull = (v: string): string | null => (v.trim() ? v.trim() : null);
 
+// Avisos sobre a classificação ao escolher o fornecedor.
+const BY_AMOUNT_NOTICE =
+  'Plano de contas e centro de custo deste fornecedor são definidos pelo valor ao salvar: vêm '
+  + 'da conta de mesmo valor lançada por último. Sem conta de mesmo valor, ficam em branco.';
+const LOAD_FAILED_CREATE_NOTICE =
+  'Não foi possível carregar a classificação do fornecedor. Confira plano de contas e centro de '
+  + 'custo: se ele for classificado pelo valor, a escolha será substituída ao salvar.';
+const LOAD_FAILED_EDIT_NOTICE =
+  'Não foi possível carregar a classificação do fornecedor. Confira plano de contas e centro de '
+  + 'custo antes de salvar.';
+
 // id 0 = "não informado" (sentinela do banco) → tratado como vazio na UI.
 const orNull = (id: number | null | undefined): number | null => (id ? id : null);
 
@@ -176,6 +188,11 @@ const ContaForm = forwardRef<ContaFormHandle, ContaFormProps>(function ContaForm
   // de centro/plano são CONTROLADOS (espelham `value`), então refletem o novo valor/rótulo
   // sozinhos ao atualizar costCenterId/chartAccountId — sem remonte por `key`.
   const [prefill, setPrefill] = useState<ClassificationSource | null>(null);
+  // Fornecedor classificado PELO VALOR (migration 158), só na inclusão: o banco decide o par,
+  // então os selects dão lugar a um aviso — mostrá-los faria a escolha ser trocada em silêncio.
+  const [classifiedByAmount, setClassifiedByAmount] = useState(false);
+  // Falha ao buscar o cadastro: não bloqueia o lançamento, mas é avisada.
+  const [supplierLoadFailed, setSupplierLoadFailed] = useState(false);
   // Fila de anexos a enviar: fica em MEMÓRIA e sobe só depois que o pai gravar a conta
   // (na inclusão o id só existe após o POST; no modo edição, subir ao escolher deixaria o
   // arquivo órfão se o usuário cancelasse o modal).
@@ -192,8 +209,11 @@ const ContaForm = forwardRef<ContaFormHandle, ContaFormProps>(function ContaForm
   // próximo lançamento em série). Não navega, não remonta o form nem mexe nos demais campos.
   useImperativeHandle(ref, () => ({
     resetSupplier() {
+      supplierReqRef.current += 1; // resposta em voo do fornecedor limpo passa a ser obsoleta
       setSkSupplier(null);
       setSupplierError(null);
+      setClassifiedByAmount(false);
+      setSupplierLoadFailed(false);
       setSupplierKey((k) => k + 1);
     },
   }), []);
@@ -224,21 +244,29 @@ const ContaForm = forwardRef<ContaFormHandle, ContaFormProps>(function ContaForm
   // mexe na classificação já digitada. Fetch-on-change com guarda anti-corrida por reqId.
   const handleSupplierChange = (newSk: number | null) => {
     setSkSupplier(newSk);
+    setClassifiedByAmount(false);
+    setSupplierLoadFailed(false);
     const reqId = ++supplierReqRef.current;
     if (newSk == null) return;
     void (async () => {
       try {
         const sup = await getSupplier(newSk);
         if (supplierReqRef.current !== reqId) return; // resposta obsoleta — fornecedor mudou
-        const cc = sup.cost_center_id || 0;
-        const ca = sup.chart_account_id || 0;
+        const byAmount = mode === 'create' && sup.classification_by_amount === true;
+        setClassifiedByAmount(byAmount);
+        // Pelo valor, o padrão do cadastro não vale: o par vai vazio (0/0) e o banco decide.
+        const cc = byAmount ? 0 : sup.cost_center_id || 0;
+        const ca = byAmount ? 0 : sup.chart_account_id || 0;
         setPrefill(cc || ca ? sup : null);
         setChartAccountDescription(ca ? (sup.chart_account?.account_description ?? null) : null);
         setCostCenterId(cc || null);
         setChartAccountId(ca || null);
         setClassificationError(null);
-      } catch {
-        // Falha ao buscar defaults não bloqueia o lançamento — segue sem re-semear.
+      } catch (e) {
+        if (supplierReqRef.current !== reqId) return;
+        // Não bloqueia o lançamento: segue sem re-semear, com aviso na tela.
+        console.error(`Falha ao carregar a classificação do fornecedor ${newSk}:`, e);
+        setSupplierLoadFailed(true);
       }
     })();
   };
@@ -306,6 +334,11 @@ const ContaForm = forwardRef<ContaFormHandle, ContaFormProps>(function ContaForm
   // fornecedor, o default dele (prefill); antes disso, a própria conta (edição) ou nada.
   const labelSource: ClassificationSource | undefined = prefill ?? defaultValues ?? undefined;
 
+  const loadFailedNotice = mode === 'create' ? LOAD_FAILED_CREATE_NOTICE : LOAD_FAILED_EDIT_NOTICE;
+  let supplierNotice: string | null = null;
+  if (classifiedByAmount) supplierNotice = BY_AMOUNT_NOTICE;
+  else if (supplierLoadFailed) supplierNotice = loadFailedNotice;
+
   return (
     <form onSubmit={submit} className="space-y-3" noValidate>
       {submitError && <Alert variant="error">{submitError}</Alert>}
@@ -334,23 +367,41 @@ const ContaForm = forwardRef<ContaFormHandle, ContaFormProps>(function ContaForm
 
       <AuthInput label="Descrição" error={errors.description?.message} {...register('description')} />
 
-      {/* Cascata INVERTIDA: Plano de contas PRIMEIRO; o centro reflete o plano escolhido. */}
-      <ChartAccountSelect
-        id="conta-chart-account"
-        label="Plano de contas"
-        value={chartAccountDescription}
-        onChange={handlePlanoChange}
-      />
+      {/* A região viva fica SEMPRE montada: inserida já com o texto, o leitor de tela pode não
+          anunciá-la. Vazia, é `sr-only` (fora do fluxo, sem ocupar espaço). */}
+      <p
+        role="status"
+        className={cn(
+          !supplierNotice && 'sr-only',
+          supplierNotice && 'rounded-md border px-3 py-2 text-sm',
+          classifiedByAmount && 'border-status-info-border bg-status-info-bg text-status-info-fg',
+          supplierLoadFailed && 'border-status-warning-border bg-status-warning-bg text-status-warning-fg',
+        )}
+      >
+        {supplierNotice}
+      </p>
 
-      <CostCenterSelect
-        id="conta-cost-center"
-        label="Centro de custo"
-        planoDescription={chartAccountDescription}
-        value={chartAccountId}
-        defaultLabel={costCenterDefaultLabel(labelSource)}
-        onChange={handleCentroChange}
-        error={classificationError ?? undefined}
-      />
+      {!classifiedByAmount && (
+        <>
+          {/* Cascata INVERTIDA: Plano de contas PRIMEIRO; o centro reflete o plano escolhido. */}
+          <ChartAccountSelect
+            id="conta-chart-account"
+            label="Plano de contas"
+            value={chartAccountDescription}
+            onChange={handlePlanoChange}
+          />
+
+          <CostCenterSelect
+            id="conta-cost-center"
+            label="Centro de custo"
+            planoDescription={chartAccountDescription}
+            value={chartAccountId}
+            defaultLabel={costCenterDefaultLabel(labelSource)}
+            onChange={handleCentroChange}
+            error={classificationError ?? undefined}
+          />
+        </>
+      )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block">
