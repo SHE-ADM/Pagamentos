@@ -209,3 +209,7 @@ As migrations `001 → 061` são aplicadas **manualmente no SQL Editor do Supaba
    `to_date` é **STABLE** e o PostgreSQL a recusa (usar `make_date`), e substituir a função de uma
    coluna gerada **não recalcula** os valores STORED — para corrigir a regra, `DROP COLUMN` +
    `ADD COLUMN`, nunca `UPDATE ... SET x = x` (dispararia as triggers da tabela).
+
+6. **158 e 159 (classificação pelo valor).** As duas redefinem `fn_set_classification_by_amount`:
+   reaplicar a **158** volta a função antiga, então **reaplique a 159 em seguida**. A 158 só liga a
+   marca do fornecedor quando cria a coluna; desligá-la sobrevive à reexecução.
