@@ -102,6 +102,12 @@ transacional (`SMTP_HOST=smtplw.com.br`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PAS
 sem ele cai no fallback IMAP, que tem o gargalo `451`. 🔴 **E `SMTP_FROM_ADDR=financeiro@envio.otimotex.com.br`**
 — sem ela a Locaweb reescreve o remetente para `@smtplw-12.com` (ver `env_reference.md`). Mais `COBRANCA_SEND_DELAY_SECONDS` (10s).
 
+**Banco Firebird:** `SHE-ERP.fdb` (substitui `OTIMOTEX.FDB` desde 2026-12-01). O nome vem só do
+`FB_DATABASE`: trocar de arquivo não exige cópia de código nem regravar o manifesto. 🔴 O `.env`
+fica fora da paridade, então a troca se prova pela linha `Conectando Firebird:` do log. Antes de
+trocar, confira no banco novo as views, os valores de `FIN_STATUS_NO` e o formato de `TITULO` (a
+chave do dedup): valor ou formato diferente não gera erro.
+
 **Validar** — o `--dry-run` cobre imports **e** a conexão Firebird, sem enviar e-mail:
 
 ```powershell
