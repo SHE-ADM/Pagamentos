@@ -1,5 +1,17 @@
 # Histórico de deploys
 
+## 2026-12-01 (5º) — Eco do fator na reemissão
+
+`read_emails.py` + `febraban.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py`
+34/34; SHA-256 conferido na produção contra o DEV (`2178e1b1708a` `febraban.py`, `bf6689764686`
+manifesto; o hash do `read_emails.py` não foi impresso, e a paridade o cobre pelo manifesto). Sem
+dependência nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** a reemissão da dedup não regrava mais o fator 1 dia à frente da data impressa
+gravada (`_is_factor_echo`); prorrogação real continua movendo a data.
+**Origem:** achado opcional do code review max sobre o deploy anterior.
+**Não conferido:** nenhuma 2ª leitura real do mesmo boleto desde a cópia.
+
 ## 2026-12-01 (4º) — Fator adiantado pelo emissor
 
 `febraban.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34 e SHA-256
