@@ -10,7 +10,7 @@ Adicionar no `.env` da raiz do projeto. Variaveis ja existentes nao precisam ser
 |---|---|---|
 | `FB_HOST` | `localhost` | IP ou hostname do servidor Firebird |
 | `FB_PORT` | `3050` | Porta TCP (padrao Firebird) |
-| `FB_DATABASE` | `C:\Dados\empresa.fdb` | Caminho absoluto do arquivo .fdb |
+| `FB_DATABASE` | `C:\Sheild\FBird\SHE-ERP.fdb` | Caminho absoluto do arquivo .fdb **no servidor Firebird**. Substitui `OTIMOTEX.FDB` desde 2026-12-01 |
 | `FB_USER` | `SYSDBA` | Usuario Firebird |
 | `FB_PASSWORD` | `masterkey` | Senha Firebird |
 | `FB_CHARSET` | `WIN1252` | Charset do banco (WIN1252 ou UTF8) |
