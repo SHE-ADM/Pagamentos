@@ -1,11 +1,13 @@
 """
 email_sender.py
 Composição e envio de email de cobrança via SMTP Locaweb.
-Remetente: campo `email` da tabela `company` no Supabase (ex.: financeiro@otimotex.com.br).
-Senha do mailbox: variável `SMTP_PASSWORD` no .env (segredo nunca vai para o banco).
-Host/porta/nome: default Locaweb (smtp.locaweb.com.br:587), com override opcional por .env
-(`SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM_NAME`, `SMTP_USER`, `SMTP_FROM_ADDR`).
-Com `SMTP_FROM_ADDR` (domínio do Return Path), o mailbox da company vira o `Reply-To`.
+Configuração (segredo vem só do .env, nunca do banco):
+  - Remetente: `SMTP_FROM_ADDR`; vazio, o campo `email` da tabela `company` (sem ele,
+    `SMTP_USER` ou `IMAP_USER`). Quando o From difere desse mailbox, ele vira o `Reply-To`.
+  - Nome: `SMTP_FROM_NAME`, `trade_name`, `legal_name` ou "Departamento Financeiro".
+  - Host: `SMTP_HOST`, `IMAP_HOST` ou email-ssl.com.br. Porta: `SMTP_PORT` (padrão 587).
+  - Login: `SMTP_USER` ou o remetente. Senha: `SMTP_PASSWORD` ou `IMAP_PASS`.
+Valores de produção em references/env_reference.md.
 
 Conexão reaproveitada (SmtpSession): abrir conexão + STARTTLS + LOGIN a cada e-mail
 multiplica o handshake por título e aumenta a pressão sobre o relay da Locaweb (limite
