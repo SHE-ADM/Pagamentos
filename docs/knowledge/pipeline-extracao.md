@@ -382,6 +382,11 @@ transporte (não é tributário). **TRANSPORTE (não‑tributário) preservado �
 `CC_LOGISTICA`(4)/`CA_TRANSPORTADORAS`(339), com write‑back, só por assunto+document_type
 (`_is_transport_context`). Backfill retroativo: `scripts/reprocess_classification_overrides.py`
 (`--dry-run`, reusa `resolve_forced_classification`). Testes: `tests/test_classification_overrides.py`.
+Desde 2026-11-30 o script pula a cadeia de reembolso (sk 1262) e faz o write-back só pela conta mais
+recente não cancelada do fornecedor, quando ela muda; nada grava sem ler o cadastro e confere o que o
+banco gravou (`tests/test_reprocess_classification_overrides_script.py`).
+Ele exclui por id 8 contas DAR/DARE do sk 1354 sem confirmação contábil (`_HELD_ACCOUNT_IDS`): ver a
+skill `.claude/skills/scripts-manutencao`.
 **Backfill APLICADO em 2026-07-10** (11 guias tributárias legítimas reclassificadas —
 DAM/DUAM→Taxas Municipais, DARE→Taxas Estaduais, DAS→Taxas Federais, GNRE→GNRE a Recolher,
 IPTU→conta dedicada) + **write-back** em 4 fornecedores (CONTABIL ESQUEMA→GNRE, Receita Federal
@@ -389,6 +394,11 @@ IPTU→conta dedicada) + **write-back** em 4 fornecedores (CONTABIL ESQUEMA→GN
 7 contas (ids 423‑429) normalizadas para **reembolso** (`recibo`/`pix`, Jurídico/Reembolsos 14/530);
 a 425 estava órfã em Fiscal/ICMS-Import (3/11) e foi corrigida — depois disso a guarda de exclusão
 foi criada para impedir reincidência.
+**Fornecedor classificado pelo valor (migrations 158/159), exclusivo do sk 1204:** para ele a trigger do banco vence a
+classificação forçada **na conta** (copia o par da conta de mesmo valor, ou 0/0), só na inclusão.
+`apply_forced_classification` não consulta a marca — duplicaria a regra —, então o write-back
+continua gravando o par forçado no **cadastro**, que não é usado nas contas novas dele enquanto a
+marca estiver ligada. A marca não deve ser estendida a outro fornecedor.
 **EXCLUSÃO de fornecedor (não regredir):** fornecedores em
 `TAX_CLASSIFICATION_EXCLUDED_SK_SUPPLIERS` (hoje `{1262}` = **Dr. Ricardo**, despachante) **NÃO**
 recebem a classificação tributária forçada — a regra é pulada (o `sk_supplier` é passado a

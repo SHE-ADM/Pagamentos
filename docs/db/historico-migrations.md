@@ -16,6 +16,33 @@
 
 ## Changelog (mais recente primeiro)
 
+**A `159` restringe a regra da 158 à inclusão de fato** — aplicada via psql em 2026-11-30 (cluster
+PostgreSQL 18 descartável antes, com controle só-158 e mutante reprovado; ensaio em ROLLBACK;
+checksum da função em produção igual ao da 158 antes de substituir). Sem DDL de tabela: `CREATE OR
+REPLACE` da função. O UPSERT do leitor (`on_conflict=gmail_message_id`) agora preserva o par da
+conta existente; antes, o `BEFORE INSERT` sobre a linha EXCLUDED o trocava. `audit_log` do dia:
+nenhuma troca de par por automação em conta do sk 1204. Lição: **`BEFORE INSERT` roda no UPSERT
+mesmo quando o resultado é UPDATE**. ⚠️ Reaplicar a 158 exige reaplicar a 159.
+
+**A `158` faz plano e centro virem da conta de MESMO VALOR para fornecedores marcados** — aplicada
+via psql em 2026-11-30 (ensaio em ROLLBACK + 5 mutantes de sonda antes; reexecução = UPDATE 0;
+inserção como `service_role` conferida em transação desfeita). DDL:
+`supplier.classification_by_amount` e trigger `BEFORE INSERT`
+`trg_fac_classification_by_amount`, que sobrepõe o que o chamador enviar: copia o par da conta do
+mesmo fornecedor e valor criada por último (não cancelada, classificada) ou grava 0/0. Só o sk 1204
+("RICARDO SANTOS") marcado; contas existentes inalteradas. Motivo: a conta nova herdava o padrão do
+cadastro, que o write-back da edição manual troca. Lição: **regra que vale para duas origens de
+inclusão vive no banco**. O efeito no UPSERT de reprocessamento foi corrigido pela `159`. A regra é
+**exclusiva do sk 1204** (decisão do usuário): a coluna não é marcada em outro fornecedor.
+
+⚠️ **Exceção à imutabilidade (aceita pelo usuário em 2026-11-30): o arquivo da `158` foi editado
+DEPOIS de aplicado.** Na versão que rodou, a coluna nascia por `ADD COLUMN IF NOT EXISTS` e um
+`UPDATE` à parte marcava o sk 1204, religando a marca a cada reexecução (daí o "`UPDATE 0`" acima).
+No arquivo atual os dois passos estão num bloco `DO` que só marca quando cria a coluna. Em base sem a
+coluna o resultado é o mesmo; na base compartilhada nada precisa ser feito. O bloco novo rodou apenas
+em cluster descartável, e a versão aplicada não está no git. A exceção não cria precedente: migration
+aplicada continua imutável.
+
 **A `157` remove dos cadastros os e-mails de remetentes de boletos falsos** — aplicada via psql em
 2026-11-30 (ensaio em ROLLBACK antes; reexecução = UPDATE 0). Sem DDL. Saíram 9 ocorrências de 8
 endereços: 4 do sk 1120 e 4 do 1184 ("Receita Federal", guias DAS falsas) e 1 do 1231 (Telefonica,

@@ -82,7 +82,9 @@ inline via `POST /api/suppliers`); **tipo de documento e tipo de pagamento** sã
 `PAYMENT_METHOD_OPTIONS` em `ContaForm`). **Classificação contábil** via dois lookups react-select
 em **CASCATA INVERTIDA (Plano → Centro)**: **Plano de contas** (`molecules/ChartAccountSelect.tsx`,
 por descrição) PRIMEIRO e **Centro de custo** (`molecules/CostCenterSelect.tsx`, os centros que
-compõem o plano) DEPOIS: ver "Lookups de classificação contábil (cascata)".
+compõem o plano) DEPOIS: ver "Lookups de classificação contábil (cascata)". Na **inclusão** de conta
+do fornecedor classificado pelo valor (sk 1204), os dois lookups dão lugar a um aviso: ver "EXCEÇÃO —
+fornecedor classificado PELO VALOR".
 **Empresa pagadora (`sk_company`) é ESCOLHIDA no form** (`LabeledSelect` "Empresa", logo após o
 Fornecedor): 1=OTIMOTEX / 2=LEBIANCO, opções via `GET /api/companies` (`companyService` em
 `lib/lookups.ts`, molde do `statusService`; cliente `listCompanies` em `services/lookups.ts`).
@@ -108,7 +110,8 @@ da conta). **Lançamento EM SÉRIE (só `/contas`, modo `create`):** após **Lan
 `ContaFormHandle.resetSupplier`, chamado por `ContasNovaPage` no sucesso e na falha parcial de
 anexo). O `SupplierSelect` é remontado por `key` (o react-select não espelha `value`) com
 `autoFocus`; os selects de **classificação (centro/plano) PERMANECEM** — só são re-semeados quando o
-usuário escolhe um novo fornecedor (não regredir — ver [[conta-form-classification-selects]]). A
+usuário escolhe um novo fornecedor (não regredir — ver [[conta-form-classification-selects]]). No
+fornecedor classificado pelo valor o par vai vazio, e o reset devolve os selects em branco. A
 fila de anexos é descartada (já subiu). O modal de edição de `/consulta` **não** usa esse handle
 (fluxo próprio). O **`ContaForm`** (inclusão/edição) **não** tem botão de exclusão; o **hard delete**
 existe só no **painel de detalhe de `/consulta`** e só para o **grupo Administrador** (ver "CRUD de
@@ -463,6 +466,15 @@ e a classificação flui nos **dois sentidos**:
   busca o fornecedor completo (`getSupplier` → `GET /suppliers/:sk`, com embeds) para rotular os
   selects; a lista (`GET /suppliers`) traz só os ids. O write-back do modal de contas
   (`setSupplierClassification`) **permanece** como caminho paralelo (grava só quando ambos `> 0`).
+- **EXCEÇÃO — fornecedor classificado PELO VALOR (`supplier.classification_by_amount`, migrations
+  158/159; exclusiva do sk 1204, Ricardo Santos):** na INCLUSÃO de conta, a trigger `trg_fac_classification_by_amount` ignora o padrão do
+  cadastro e o par enviado: copia o da conta do mesmo fornecedor e valor criada por último (não
+  cancelada, classificada) ou grava 0/0. O UPSERT sobre conta existente preserva o par dela, e o
+  UPDATE não é afetado. O `ContaForm` troca os selects por um aviso na inclusão; se a busca do
+  fornecedor falhar, mantém os selects e avisa que a escolha pode ser substituída. O write-back
+  segue como descrito acima, a partir do par **gravado** na conta (0/0 não grava). Sem conta de mesmo
+  valor, **somente** plano e centro ficam em branco; a trigger não escreve outra coluna. A região do
+  aviso (`role="status"`) fica sempre montada, e `resetSupplier` invalida a busca em voo.
 - **EXCEÇÃO — fornecedor de FUNCIONÁRIO NÃO carrega classificação default (migration 070 — não
   regredir):** quando o `trade_name` do fornecedor contém "funcionário"/"Funcionário" (sem acento/
   caixa, via `normalize_search LIKE '%funcionario%'`), `supplier.cost_center_id`/`chart_account_id`
