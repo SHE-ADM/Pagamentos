@@ -41,7 +41,11 @@ verificação de fato.
   entre chave natural e técnica, status como dimensão. ETL incremental deve ser **idempotente**
   e ter controle/log de carga e rastreabilidade.
 - **PowerShell (Task Scheduler `scheduler/`):** exit code correto (0 = sucesso; ≠ 0 marca a
-  tarefa vermelha + Event Log); log com retenção; caminhos relativos a `$PSScriptRoot`.
+  tarefa vermelha + Event Log); log com retenção; caminhos relativos a `$PSScriptRoot`. Defina o
+  log **antes** de qualquer passo que possa falhar; `Start-Process` leva `-ErrorAction Stop` dentro
+  de `try/catch` (sem ele a falha de início sai com 0) e argumento com espaço vai entre aspas
+  explícitas; nunca nomeie parâmetro como `$Args` (variável automática: chega vazio). Teste o
+  wrapper **executando-o** (`tests/test_scheduler_runners_ps1.py`).
 - **Nomenclatura técnica em inglês comercial** (DW, ETL, APIs, modelagem de dados, arquitetura).
 
 ## Autorrevisão adversarial (fechamento)
