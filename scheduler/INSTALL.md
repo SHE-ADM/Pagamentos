@@ -133,8 +133,10 @@ Unregister-ScheduledTask -TaskPath "\Sheild\" -TaskName "Pagamentos - Email Read
 ```
 
 **Logs:** `logs\scheduler\reader_YYYYMMDD.log` (retidos 30 dias). Crashes do Python
-vão para `logs\scheduler\crash_*.log` e para o Event Log do Windows (fonte
-`Pagamentos-EmailReader`).
+vão para `logs\scheduler\crash_*.log`. Toda falha vai também para o Event Log do
+Windows (fonte `Pagamentos-EmailReader`): ID **1002** quando a API de extração está
+indisponível (exit 3, e-mails adiados); ID **1001** nos demais casos, inclusive
+Python não encontrado ou processo que não inicia.
 
 ---
 
@@ -142,7 +144,8 @@ vão para `logs\scheduler\crash_*.log` e para o Event Log do Windows (fonte
 
 | Sintoma | Causa provável | Correção |
 |---|---|---|
-| `Python compatível não encontrado` | Sem Python 3.12 estável ou sem `pdfplumber` | Instale o 3.12 e rode o `pip install -r server\requirements.txt` |
+| `Python compatível não encontrado` | Nenhuma versão estável com `pdfplumber` | Instale o 3.12 e rode o `pip install -r server\requirements.txt` |
+| `nao foi possivel iniciar a leitura de e-mails` | Outra execução em andamento (temporário em uso) ou executável do Python inacessível | Aguarde a execução atual terminar; se persistir, confira o caminho na linha `Python :` do log |
 | Tarefa registra mas toda execução falha | `.env` ausente ou credenciais erradas | Crie/corrija o `.env` (Passo 3); teste com `--dry-run` |
 | `LastTaskResult` diferente de 0 | Erro na execução | Veja `logs\scheduler\reader_*.log` e `crash_*.log` |
 | Tarefa não dispara | PowerShell não encontrado / política de execução | O setup já usa `-ExecutionPolicy Bypass`; confirme que `pwsh.exe` ou `powershell.exe` existe |

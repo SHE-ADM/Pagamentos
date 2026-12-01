@@ -172,4 +172,5 @@ pg_restore --dbname="postgresql://postgres:<senha>@<host>:5432/postgres" `
 
 > Exit code do `run.py`: **0** = sucesso; **≠ 0** = falha operacional (banco ou
 > Storage) — o `run_backup.ps1` marca a tarefa como vermelha e grava no Event
-> Log (`Pagamentos-Backup`, EventId 1003).
+> Log (`Pagamentos-Backup`, EventId 1003). O mesmo vale quando o script nem chega a
+> rodar (Python não encontrado, outra execução em andamento): exit 1, nunca 0.

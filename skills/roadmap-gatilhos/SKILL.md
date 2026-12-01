@@ -89,13 +89,15 @@ trocaria uma garantia de segurança por conveniência de diagnóstico.
 
 Roda em produção (`C:\Sheild\API\Pagamentos`) junto das outras quatro — decisão do dono do produto
 em 2026-08-13; antes rodava só no dev. Está nos `DEPLOY_GLOBS` do `check_deploy_parity.py`, então
-**o deploy dela é verificado como o das demais** (31 arquivos no manifesto).
+**o deploy dela é verificado como o das demais**.
 
 ⚠️ **Diferença de natureza que continua valendo:** é a única rotina agendada que **não faz parte do
 pipeline financeiro** — não lê e-mail, não cobra ninguém, não move dinheiro. Uma falha dela reprova
 a tarefa no Agendador e gera Event Log (`Pagamentos-Gatilhos`, EventId 1005) exatamente como as
 outras, mas **não há impacto no negócio**: o efeito é a série ficar sem o ponto daquele mês. Ao
-triar um alerta, comece por aí.
+triar um alerta, comece por aí. O wrapper também sai com 1 quando o script nem chega a rodar
+(Python não encontrado, processo que não inicia); diferente das demais, execuções simultâneas são
+permitidas (temporários por processo).
 
 **Zero dependência nova:** usa `urllib` (stdlib) + `python-dotenv`, e lê `SUPABASE_URL` /
 `SUPABASE_SERVICE_KEY` do `.env` — as mesmas que `baixa-automatica` já usa. Não precisa de

@@ -101,8 +101,25 @@ function Write-Log {
     Write-Host $line
 }
 
+# Registra a falha no Event Log; sem permissão para criar a origem, deixa o aviso no log.
+function Write-FailureEvent {
+    param([string]$Message)
+    try {
+        $src = "Pagamentos-Baixa"
+        if (-not [System.Diagnostics.EventLog]::SourceExists($src)) {
+            [System.Diagnostics.EventLog]::CreateEventSource($src, "Application")
+        }
+        Write-EventLog -LogName Application -Source $src -EventId 1004 `
+            -EntryType Error -Message $Message -ErrorAction Stop
+    } catch {
+        Write-Log "Aviso: nao foi possivel gravar no Event Log do Windows: $_"
+    }
+}
+
 if (-not $PYTHON) {
-    Write-Log "ERRO: Python compativel nao encontrado. Instale Python 3.12 em python.org."
+    $detail = "ERRO: Python compativel nao encontrado. Instale Python 3.12 em python.org."
+    Write-Log $detail
+    Write-FailureEvent "$($MyInvocation.MyCommand.Name): $detail Verifique $LOG_DIR"
     exit 1
 }
 
@@ -122,7 +139,8 @@ $env:PYTHONNOUSERSITE   = "1"
 # ---------------------------------------------------------------------------
 # Execução
 # ---------------------------------------------------------------------------
-$SCRIPT_ARGS = @($SCRIPT)
+# Aspas obrigatórias: Start-Process não protege argumento com espaço (ex.: "Contas a pagar").
+$SCRIPT_ARGS = @("`"$SCRIPT`"")
 if ($DryRun) { $SCRIPT_ARGS += "--dry-run" }
 
 Write-Log "===== Inicio da execucao ====="
@@ -130,19 +148,31 @@ Write-Log "Python : $PYTHON"
 Write-Log "Script : $SCRIPT"
 if ($DryRun) { Write-Log "Modo   : DRY-RUN (nao grava)" }
 
-foreach ($f in @($STDOUT_TMP, $STDERR_TMP)) {
-    if (Test-Path $f) { Remove-Item $f -Force }
+# Os temporários têm nome fixo de propósito: com uma execução em andamento eles estão
+# abertos, a remoção falha e a segunda execução para aqui. Sem este desvio o processo
+# sairia com código 0 (ExitCode nulo) quando o Python nem chegasse a iniciar.
+try {
+    foreach ($f in @($STDOUT_TMP, $STDERR_TMP)) {
+        if (Test-Path $f) { Remove-Item $f -Force -ErrorAction Stop }
+    }
+
+    $proc = Start-Process `
+        -FilePath         $PYTHON `
+        -ArgumentList     ($PYTHON_ARGS + $SCRIPT_ARGS) `
+        -WorkingDirectory $PROJECT_ROOT `
+        -RedirectStandardOutput $STDOUT_TMP `
+        -RedirectStandardError  $STDERR_TMP `
+        -NoNewWindow -Wait -PassThru -ErrorAction Stop
+} catch {
+    $detail = "ERRO: nao foi possivel iniciar a baixa automatica (outra execucao em andamento?): $_"
+    Write-Log $detail
+    Write-Log "===== CRASH / ERRO (exit: 1) ====="
+    Write-FailureEvent "$($MyInvocation.MyCommand.Name): $detail Verifique $LOG_DIR"
+    exit 1
 }
 
-$proc = Start-Process `
-    -FilePath         $PYTHON `
-    -ArgumentList     ($PYTHON_ARGS + $SCRIPT_ARGS) `
-    -WorkingDirectory $PROJECT_ROOT `
-    -RedirectStandardOutput $STDOUT_TMP `
-    -RedirectStandardError  $STDERR_TMP `
-    -NoNewWindow -Wait -PassThru
-
-$EXIT = $proc.ExitCode
+# ExitCode ausente nunca conta como sucesso.
+$EXIT = if ($null -ne $proc -and $null -ne $proc.ExitCode) { $proc.ExitCode } else { 1 }
 
 # Grava stdout no log diário
 if (Test-Path $STDOUT_TMP) {
@@ -172,18 +202,7 @@ if ($EXIT -eq 0) {
     Write-Log "===== Fim OK (exit: $EXIT) ====="
 } else {
     Write-Log "===== CRASH / ERRO (exit: $EXIT) ====="
-
-    try {
-        $src = "Pagamentos-Baixa"
-        if (-not [System.Diagnostics.EventLog]::SourceExists($src)) {
-            [System.Diagnostics.EventLog]::CreateEventSource($src, "Application")
-        }
-        Write-EventLog -LogName Application -Source $src -EventId 1004 `
-            -EntryType Error `
-            -Message "run.py (baixa automatica) terminou com exit code $EXIT em $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'). Verifique $LOG_DIR"
-    } catch {
-        Write-Log "Aviso: nao foi possivel gravar no Event Log do Windows: $_"
-    }
+    Write-FailureEvent "run.py (baixa automatica) terminou com exit code $EXIT em $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'). Verifique $LOG_DIR"
 }
 
 exit $EXIT

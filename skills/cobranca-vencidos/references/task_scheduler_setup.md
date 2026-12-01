@@ -1,90 +1,70 @@
 # Windows Task Scheduler -- Setup
 
-Configurar uma tarefa agendada para rodar `run.py` todos os dias as 10:00.
+A tarefa `\Sheild\Pagamentos - Cobrança Vencidos` roda todos os dias às 10:00. Ela chama
+`scheduler\run_cobranca.ps1`, que localiza o Python, executa `run.py`, grava o log e sinaliza
+falha. Não aponte a tarefa direto para o `run.py`: perde-se o log diário e o Event Log.
 
 ---
 
-## Passo a passo (interface grafica)
+## Pré-requisitos
 
-1. Abrir **Agendador de Tarefas** (`taskschd.msc`)
-2. Clicar em **Criar Tarefa...** (nao "Criar Tarefa Basica")
+- Dependências no `py -3`: `py -3 -m pip install -r server\requirements.txt`
+- Firebird Client nativo (ou `py -3 -m pip install firebirdsql`)
+- `.env` na raiz do projeto ([env_reference.md](env_reference.md))
 
-### Aba Geral
-- Nome: `Pagamentos - Cobranca Vencidos`
-- Descricao: `Envia emails de cobranca para titulos vencidos via Firebird + Supabase`
-- Marcar: **Executar independentemente do usuario estar conectado**
-- Marcar: **Executar com privilegios mais altos**
-- Configurar para: `Windows 10` (ou a versao do servidor)
-
-### Aba Disparadores
-- Clique em **Novo...**
-- Iniciar a tarefa: **Em uma agenda**
-- Configuracoes: **Diariamente**
-- Hora de inicio: `10:00:00`
-- Recorrencia: a cada `1` dia(s)
-- Marcar: **Habilitado**
-
-### Aba Acoes
-- Clique em **Novo...**
-- Acao: **Iniciar um programa**
-- Programa/script:
-  ```
-  C:\Sheild\Projetos\Claude\Contas a pagar\Pagamentos\.venv\Scripts\python.exe
-  ```
-- Adicionar argumentos:
-  ```
-  skills/cobranca-vencidos/scripts/run.py
-  ```
-- Iniciar em (pasta de trabalho):
-  ```
-  C:\Sheild\Projetos\Claude\Contas a pagar\Pagamentos
-  ```
-
-### Aba Condicoes
-- Desmarcar: **Iniciar a tarefa somente se o computador estiver com alimentacao CA**
-
-### Aba Configuracoes
-- Marcar: **Executar a tarefa o mais rapido possivel se um inicio agendado for perdido**
-- Marcar: **Se a tarefa falhar, reiniciar a cada:** `1 hora` -- Tentar novamente: `2` vezes
+O wrapper escolhe o interpretador nesta ordem: `py -3.12`, `-3.13`, `-3.11`, `-3.10`, `-3`;
+depois `python` do PATH; depois as pastas padrão de instalação. Em máquina com mais de uma
+versão, instale as dependências **na versão que aparece na linha `Python :` do log** (e no
+argumento escolhido pelo `py`), não apenas na padrão.
 
 ---
 
-## Verificar se esta funcionando
+## Registrar a tarefa
+
+PowerShell **como Administrador**, na raiz do projeto:
 
 ```powershell
-Get-ScheduledTaskInfo -TaskName "Pagamentos - Cobranca Vencidos"
-Start-ScheduledTask -TaskName "Pagamentos - Cobranca Vencidos"
+.\scheduler\setup-cobranca-task.ps1
 ```
 
----
-
-## Logs
-
-O script grava em `logs/cobranca_vencidos.log` (na raiz do projeto).
-Rotacao automatica: mantem os ultimos 30 dias.
+O script cria ou substitui a tarefa com: execução diária às 10:00, privilégios elevados, só com
+rede disponível, executa quando um disparo foi perdido, limite de 30 minutos e sem instâncias
+simultâneas.
 
 ---
 
-## Criacao via PowerShell (alternativa a interface grafica)
+## Verificar
 
 ```powershell
-$action = New-ScheduledTaskAction `
-    -Execute "C:\Sheild\Projetos\Claude\Contas a pagar\Pagamentos\.venv\Scripts\python.exe" `
-    -Argument "skills/cobranca-vencidos/scripts/run.py" `
-    -WorkingDirectory "C:\Sheild\Projetos\Claude\Contas a pagar\Pagamentos"
+Get-ScheduledTaskInfo -TaskPath "\Sheild\" -TaskName "Pagamentos - Cobrança Vencidos"
 
-$trigger = New-ScheduledTaskTrigger -Daily -At "10:00"
+# Simulação, sem enviar e-mail
+.\scheduler\run_cobranca.ps1 -DryRun
+```
 
-$settings = New-ScheduledTaskSettingsSet `
-    -StartWhenAvailable `
-    -RestartCount 2 `
-    -RestartInterval (New-TimeSpan -Hours 1)
+🔴 Iniciar a tarefa (`Start-ScheduledTask`) ou rodar o wrapper sem `-DryRun` **envia e-mails
+reais** quando `DEV_MODE=false`.
 
-Register-ScheduledTask `
-    -TaskName "Pagamentos - Cobranca Vencidos" `
-    -Action $action `
-    -Trigger $trigger `
-    -Settings $settings `
-    -RunLevel Highest `
-    -Force
+---
+
+## Logs e resultado
+
+| Onde | Conteúdo |
+|---|---|
+| `logs\cobranca\cobranca_AAAAMMDD.log` | saída de cada execução pelo wrapper, retida por 30 dias |
+| `logs\cobranca_vencidos.log` | log do Python, rotação diária, 30 arquivos |
+| Event Log (Application), origem `Pagamentos-Cobranca`, ID 1002 | falha da execução |
+
+Exit code `0` = execução concluída (clientes sem e-mail não reprovam); diferente de zero =
+falha operacional.
+
+Se o log disser `nao foi possivel iniciar a cobranca`, há outra execução em andamento ou um
+temporário (`logs\cobranca\_stdout.tmp`, `_stderr.tmp`) preso por outro processo.
+
+---
+
+## Remover
+
+```powershell
+Unregister-ScheduledTask -TaskPath "\Sheild\" -TaskName "Pagamentos - Cobrança Vencidos" -Confirm:$false
 ```
