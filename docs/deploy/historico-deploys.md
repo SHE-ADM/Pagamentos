@@ -1,5 +1,22 @@
 # Histórico de deploys
 
+## 2026-12-01 — Banco Firebird da cobrança: `SHE-ERP.fdb`
+
+Troca de configuração, sem cópia de código: `FB_DATABASE` passou de `OTIMOTEX.FDB` para
+`C:\Sheild\FBird\SHE-ERP.fdb` no `.env` de desenvolvimento e no de produção (este atualizado e
+informado pelo usuário).
+
+**Conferência (DEV, somente leitura, servidor Firebird):** os dois bancos tinham Firebird 5.0.4,
+ODS 13.1, charset padrão `NONE`, as mesmas contagens de tabelas, views, procedures e triggers e as
+mesmas colunas usadas pela cobrança. `FB_USER` e `FB_CHARSET=WIN1252` seguiram valendo. Pela função
+de consulta da cobrança, o antigo devolveu 54 títulos (R$ 64.698,53) e o novo, 73
+(R$ 115.251,94): 44 em comum com campos idênticos; 10 só no antigo, que no novo constavam como
+`PAGO VENCIDO`; 29 só no novo, vencidos em 26/11 e `A VENCER` no antigo. O último pagamento era de
+30/11 no antigo e de 01/12 no novo. **A causa da diferença nos 29 não foi identificada.**
+
+**Não conferido:** execução da cobrança em produção com o banco novo, `--dry-run` completo e
+comparação com o histórico de envios.
+
 ## 2026-11-30 (2º) — Guia identificada só pelo assunto (11ª cópia)
 
 `read_emails.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34 e SHA-256

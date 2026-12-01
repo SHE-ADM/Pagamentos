@@ -93,9 +93,9 @@ Adicionar no `.env` da raiz do projeto:
 # === Firebird ===
 FB_HOST=localhost
 FB_PORT=3050
-FB_DATABASE=C:\Dados\empresa.fdb
+FB_DATABASE=C:\Sheild\FBird\SHE-ERP.fdb
 FB_USER=SYSDBA
-FB_PASSWORD=masterkey
+FB_PASSWORD=<senha>
 FB_CHARSET=WIN1252
 
 # === Supabase (já existente no projeto) ===
