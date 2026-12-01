@@ -81,7 +81,8 @@ Verifique também, e diga explicitamente quando **não** se aplicar:
 | **`.env`** | só quando a mudança lê variável nova (ex.: `EMAIL_KEYWORDS`, `READER_ALERT_TO`). O `.env` **não é versionado** — é edição manual no arquivo de produção. 🔴 Fica **fora do manifesto**: a paridade não acusa variável esquecida (ver Passo 4) |
 | **Dependência Python** | módulo novo (`pypdf`) exige `py -3 -m pip install` na máquina do scheduler; copiar arquivo não basta |
 | **Migration** | a Supabase é **compartilhada dev+prod** — migration já aplicada **não** tem passo de banco em produção |
-| **`setup-*-task.ps1`** | 🔴 copiar arquivo **NÃO** move uma tarefa já registrada no Agendador. Horário/gatilho novo exige **re-executar** o `setup-*-task.ps1` como Administrador |
+| **`setup-*-task.ps1`** | 🔴 copiar arquivo **NÃO** move uma tarefa já registrada no Agendador. Horário/gatilho novo exige **re-executar** o `setup-*-task.ps1` como Administrador. Antes, confira o gatilho registrado (comando em [pipelines.md](pipelines.md)): re-registrar sobrescreve um horário ajustado na máquina |
+| **Wrapper `run_*.ps1`** | validar com `-DryRun`; o do leitor, pela próxima execução agendada ([pipelines.md](pipelines.md)). Não exige registrar a tarefa de novo |
 
 ## Passo 4 — Comando de validação
 
