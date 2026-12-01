@@ -644,11 +644,28 @@ corrigida **à mão pelo usuário em 14/08/2026** — mesma falha, um mês antes
 
 A política virou **função única** (`febraban.barcode_due_date_supersedes`), consultada pelos dois
 call sites: o fator vence quando a data lida falta, é anterior à emissão, é a **inversão dia/mês**
-dele, é **anterior** a ele, ou está a mais de **60 dias** depois (4× o extremo medido, de 14
+dele, é **anterior** a ele (salvo a exceção de 1 dia, abaixo), ou está a mais de **60 dias** depois (4× o extremo medido, de 14
 dias; a 1ª versão usava 180 e acolhia um dígito de MÊS trocado como "prorrogação"); fora disso
 vence o papel, com ressalva em `processing_notes`. Vencimento **PRESUMIDO** (caminho do corpo)
 não é papel: ali o fator vence sempre. Corrigir só o extrator não teria mudado nada — a última
 palavra era do gravador.
+
+**Fator adiantado pelo emissor (01/12/2026, contas 2838-2841).** Carnê Itaú da Comercial
+Automotiva: as quatro fichas imprimem dia **23** e as quatro linhas digitáveis codificam o dia
+**24** (fatores 1670, 1701, 1732, 1760; DV e valor corretos). A regra "data lida anterior ao
+fator é campo vizinho" gravava o dia 24. Medição em 1.580 contas com código, fora o reembolso de
+data fixa (sk 1262): entre as datas lidas posteriores à emissão em que o fator venceu a leitura,
+as de **1 dia** são só estas (a 2838 já corrigida à mão); as demais têm distância de 17 dias ou
+mais. Daí o teto de **1 dia**, condicionado a data **posterior à emissão** — o campo vizinho
+repete a emissão. Sem emissão, ou com data presumida, o fator continua vencendo. Custo aceito: um
+dígito de dia lido 1 a menos pelo Vision grava a data um dia **mais cedo**, com a ressalva em
+"Observações". Reprocessar **não** corrige a conta já gravada: a data certa é anterior, e a dedup
+só reemite para vencimento posterior.
+
+A própria reemissão também não o desfaz: uma 2ª leitura do mesmo boleto que perdeu a emissão ou o
+vencimento devolve o fator (dia 24 > 23 gravado) e o bloco de reemissão regravava a data, até de conta
+paga, contradizendo a nota "Vencimento gravado". `_is_factor_echo` o barra (barcode idêntico, data nova
+== fator, ≤ 1 dia à frente); prorrogação real continua movendo.
 
 **3. O modelo converte a linha digitável e erra.** O prompt aceitava "47 OU 44 dígitos" e o
 modelo, às vezes, **fazia a conversão sozinho**, reempacotando os DVs de bloco dentro do campo
@@ -1072,7 +1089,9 @@ gravou **R$ 1,00** (o "001" de "001-9") num boleto de **R$ 716,14**.
   gravada em 09/11, o vencimento do tributo) e não aplicava o Beneficiário Final. Regra atual em
   `_apply_text_due_to_vision`: o rótulo não entra com datas diferentes sob "Vencimento" (medido: 8
   de 47 boletos reais com data rotulada têm mais de uma) nem quando é anterior ao fator que o
-  Vision leu; em guia de tributo só sem data lida; a data-limite do modelo exige contraprova; a
+  Vision leu (a exceção de 1 dia do fator adiantado, de 01/12/2026, **não** alcança este caminho:
+  com o Vision no dia do fator e o texto na véspera, fica o do fator, com observação; nenhum caso
+  medido); em guia de tributo só sem data lida; a data-limite do modelo exige contraprova; a
   troca pela data impressa gera nota, porque o rótulo também casa frase de instrução.
 - **Beneficiário Final de campo vazio:** quando "Pagador"/"Sacado" aparece entre o rótulo e o CNPJ,
   o CNPJ é do pagador e o override não atua (vale nos dois caminhos). Medido em 249 PDFs reais:

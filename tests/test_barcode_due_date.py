@@ -16,6 +16,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "skills" / "pdf-contas-paga
 sys.path.insert(0, str(_SCRIPTS_DIR))
 
 import extract_pdf as e  # noqa: E402
+import febraban as F  # noqa: E402
 
 # Barcode real da conta 435 (Itaú 341, fator 1501, valor 795,00) → vencimento 08/07/2026.
 BC_435 = "34191150100000795001097308595621248093807000"
@@ -262,6 +263,157 @@ class BoletoProrrogadoTest(unittest.TestCase):
         self.assertTrue(e.apply_barcode_due_date(rec))
         self.assertEqual(rec["due_date"], FATOR_1613)
         self.assertEqual(rec["processing_notes"].count("Vencimento corrigido"), 1)
+
+
+# ── Fator do EMISSOR um dia à frente da data impressa ────────────────────────────────────
+# Contas 2838-2841 (Comercial Automotiva, Itaú, 30/11/2026): as quatro fichas imprimem dia 23 e
+# as quatro linhas digitáveis codificam o fator do dia 24. Códigos transcritos do PDF real.
+CARNE_FATOR_ADIANTADO = (
+    ("34198167000001739971090945511202938253149000", 1739.97, "2026-12-23", "2026-12-24"),
+    ("34191170100001740011090945511382938253149000", 1740.01, "2027-01-23", "2027-01-24"),
+    ("34196173200001740011090945511462938253149000", 1740.01, "2027-02-23", "2027-02-24"),
+    ("34191176000001740011090945511532938253149000", 1740.01, "2027-03-23", "2027-03-24"),
+)
+ISS_CARNE = "2026-11-23"
+
+
+class FatorUmDiaAdiantadoTest(unittest.TestCase):
+    """A data impressa vence o fator quando está UM dia antes dele e depois da emissão."""
+
+    def setUp(self):
+        sys.path.insert(
+            0, str(Path(__file__).resolve().parents[1] / "skills" / "email-reader" / "scripts"))
+        import read_emails
+        self.R = read_emails
+
+    def _rec(self, barcode, amount, due, **over):
+        base = {"barcode": barcode, "amount": amount, "issue_date": ISS_CARNE,
+                "document_type": "boleto", "due_date": due, "processing_notes": None}
+        base.update(over)
+        return base
+
+    def test_as_quatro_parcelas_mantem_o_dia_impresso_nas_duas_camadas(self):
+        for barcode, amount, impresso, fator in CARNE_FATOR_ADIANTADO:
+            with self.subTest(impresso=impresso):
+                # Anti-vacuidade: o fator é confiável (valor bate) e diverge em um dia.
+                self.assertEqual(e.authoritative_barcode_due_date(
+                    barcode, amount, ISS_CARNE, issue_date=ISS_CARNE), fator)
+                rec = self._rec(barcode, amount, impresso)
+                self.assertFalse(e.apply_barcode_due_date(rec))
+                self.R._apply_barcode_due_date(rec)
+                self.assertEqual(rec["due_date"], impresso)
+                self.assertEqual(rec["processing_notes"].count("Vencimento gravado"), 1)
+                self.assertIn(fator, rec["processing_notes"])
+                self.assertNotIn("Vencimento corrigido", rec["processing_notes"])
+
+    def test_registro_do_vision_ponta_a_ponta(self):
+        # Caminho real das quatro contas: PDF escaneado, builder visual.
+        barcode, amount, impresso, _ = CARNE_FATOR_ADIANTADO[1]
+        rec = e.build_record_from_json(
+            Path("boletos.pdf"),
+            {"document_type": "boleto", "amount": amount, "barcode": barcode,
+             "issue_date": ISS_CARNE, "due_date": impresso}, "pdf_vision")
+        self.assertEqual(rec["due_date"], impresso)
+        self.assertEqual(rec["barcode"], barcode)
+
+    def test_dois_dias_antes_ainda_cede_ao_fator(self):
+        self.assertTrue(e.barcode_due_date_supersedes(
+            "2027-01-22", "2027-01-24", issue_date=ISS_CARNE))
+
+    def test_sem_emissao_o_fator_continua_vencendo(self):
+        # Sem a emissão não há como afastar a leitura de um campo vizinho.
+        self.assertTrue(e.barcode_due_date_supersedes("2027-01-23", "2027-01-24"))
+
+    def test_data_igual_a_emissao_e_campo_vizinho(self):
+        self.assertTrue(e.barcode_due_date_supersedes(
+            "2026-11-23", "2026-11-24", issue_date="2026-11-23"))
+
+    def test_data_presumida_nao_ganha_a_excecao(self):
+        # Data do e-mail um dia antes do fator é palpite, não papel.
+        barcode, amount, impresso, fator = CARNE_FATOR_ADIANTADO[1]
+        payload = self._rec(barcode, amount, impresso,
+                            processing_notes=self.R.DUE_DATE_PRESUMED_NOTE)
+        self.R._apply_barcode_due_date(payload)
+        self.assertEqual(payload["due_date"], fator)
+
+
+class EcoDoFatorNaReemissaoTest(unittest.TestCase):
+    """`reissue_echoes_emitter_skew`: a 2a leitura do mesmo boleto so repete o fator."""
+
+    def test_fator_um_dia_a_frente_da_gravada_e_eco(self):
+        self.assertTrue(F.reissue_echoes_emitter_skew("2027-01-23", "2027-01-24", "2027-01-24"))
+
+    def test_dois_dias_a_frente_nao_e_eco(self):
+        self.assertFalse(F.reissue_echoes_emitter_skew("2027-01-22", "2027-01-24", "2027-01-24"))
+
+    def test_data_nova_diferente_do_fator_nao_e_eco(self):
+        # Prorrogacao: data alem do fator, mesmo a 1 dia da gravada.
+        self.assertFalse(F.reissue_echoes_emitter_skew("2027-01-24", "2027-01-25", "2027-01-24"))
+
+    def test_data_nova_anterior_ou_igual_nao_e_eco(self):
+        self.assertFalse(F.reissue_echoes_emitter_skew("2027-01-24", "2027-01-24", "2027-01-24"))
+        self.assertFalse(F.reissue_echoes_emitter_skew("2027-01-25", "2027-01-24", "2027-01-24"))
+
+    def test_entradas_ausentes_ou_invalidas_mantem_o_comportamento_anterior(self):
+        for old, new, bc in ((None, "2027-01-24", "2027-01-24"), ("2027-01-23", None, "2027-01-24"),
+                             ("2027-01-23", "2027-01-24", None), ("lixo", "2027-01-24", "2027-01-24")):
+            with self.subTest(old=old, new=new, bc=bc):
+                self.assertFalse(F.reissue_echoes_emitter_skew(old, new, bc))
+
+
+class ReemissaoEcoCallSiteTest(unittest.TestCase):
+    """🔴 O CALL SITE EXECUTADO — `extract_and_store_accounts` (bloco REEMISSAO da dedup).
+    Testar so a funcao pura nao prova que a dedup a consulta. Carne 2838-2841, parcela de
+    janeiro: impresso dia 23, fator do dia 24; a conta ja guarda o dia 23 (conta paga)."""
+
+    CARNE = CARNE_FATOR_ADIANTADO[1][0]
+    VALOR = "1740.01"
+
+    def setUp(self):
+        sys.path.insert(
+            0, str(Path(__file__).resolve().parents[1] / "skills" / "email-reader" / "scripts"))
+        import read_emails
+        self.R = read_emails
+
+    def _roda(self, due_novo, due_da_conta, barcode_da_conta=None):
+        from unittest import mock
+        linha = {"source_file": "b.pdf", "document_type": "boleto", "payment_method": "boleto",
+                 "amount": self.VALOR, "due_date": due_novo, "barcode": self.CARNE,
+                 "supplier_name": "Comercial Automotiva"}
+        conta = {"id": 77, "due_date": due_da_conta, "status_id": 8,
+                 "barcode": barcode_da_conta or self.CARNE}
+        ctrl = mock.MagicMock()
+        ctrl.company_cnpj.return_value = "47273917000123"
+        ctrl.find_supplier_by_email.return_value = None
+        ctrl.resolve_supplier.return_value = 1297
+        ctrl.supplier_defaults.return_value = (14, 116)
+        ctrl.find_financial_duplicate.return_value = conta
+        ctrl.resolve_user.return_value = None
+        rec = {"sender_email": "financeiro@fornecedor.com.br", "subject": "boleto parcela 2/4",
+               "received_at": "2026-11-23T13:00:00+00:00"}
+        with mock.patch.object(self.R, "_attachment_text", lambda p: ""),              mock.patch.object(self.R, "_register_fiscal_documents", mock.MagicMock()),              mock.patch.object(self.R, "run_extraction", lambda p, pw=None: (str(p), None)),              mock.patch.object(self.R, "read_extracted_rows", lambda c: [linha]):
+            self.R.extract_and_store_accounts([Path("b.pdf")], "<m>", ctrl, email_rec=rec,
+                                              body_text="")
+        return ctrl
+
+    def test_eco_do_fator_nao_move_a_data_impressa_nem_de_conta_paga(self):
+        ctrl = self._roda("2027-01-24", "2027-01-23")
+        ctrl.update_financial.assert_not_called()
+
+    def test_prorrogacao_do_mesmo_barcode_continua_movendo(self):
+        # Anti-vacuidade: sem isto o teste acima passaria com o bloco inalcançável.
+        ctrl = self._roda("2027-02-10", "2027-01-23")
+        ctrl.update_financial.assert_called_once()
+        self.assertEqual(ctrl.update_financial.call_args.args[1]["due_date"], "2027-02-10")
+
+    def test_data_gravada_dois_dias_antes_do_fator_nao_e_eco(self):
+        ctrl = self._roda("2027-01-24", "2027-01-22")
+        ctrl.update_financial.assert_called_once()
+
+    def test_barcode_diferente_nao_e_eco(self):
+        outro = CARNE_FATOR_ADIANTADO[2][0]
+        ctrl = self._roda("2027-01-24", "2027-01-23", barcode_da_conta=outro)
+        ctrl.update_financial.assert_called_once()
 
 
 class RegisterFinancialCallSiteTest(unittest.TestCase):

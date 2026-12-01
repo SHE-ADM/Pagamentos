@@ -510,6 +510,13 @@ def authoritative_barcode_due_date(barcode, amount, ref_date=None,
 _DUE_DATE_EXTENSION_MAX_DAYS = 60
 
 
+# Quanto o fator pode estar A FRENTE da data lida por erro do EMISSOR, com a data impressa
+# prevalecendo. Medido: 4 boletos de um mesmo carne (contas 2838-2841, Comercial Automotiva,
+# 30/11/2026) imprimem dia 23 e codificam o fator do dia 24. Alargar este teto exige caso real:
+# acima dele, data lida anterior ao fator segue tratada como leitura de campo vizinho.
+_EMITTER_FACTOR_SKEW_MAX_DAYS = 1
+
+
 def _day_month_swapped(a: "date", b: "date") -> bool:
     """As duas datas sao a MESMA com DIA e MES trocados? (08/07 x 07/08.)
 
@@ -552,7 +559,9 @@ def barcode_due_date_supersedes(read_due, bc_due, issue_date=None, *,
       - ANTERIOR a emissao — boleto nao vence antes de emitido;
       - INVERSAO dia/mes do fator — a falha classica do Vision (id 435);
       - ANTERIOR ao fator — prorrogacao anda para FRENTE; data lida mais cedo e leitura de
-        campo vizinho ('Data do Documento', 'Data Processamento'), nao vencimento;
+        campo vizinho ('Data do Documento', 'Data Processamento'), nao vencimento. Excecao:
+        ate `_EMITTER_FACTOR_SKEW_MAX_DAYS` antes do fator E depois da emissao conhecida, e o
+        emissor que codificou o fator adiantado (contas 2838-2841) — vence a data impressa;
       - mais de `_DUE_DATE_EXTENSION_MAX_DAYS` DEPOIS do fator — prorrogacao implausivel
         (assinatura de digito de ano trocado).
 
@@ -584,9 +593,31 @@ def barcode_due_date_supersedes(read_due, bc_due, issue_date=None, *,
     if _day_month_swapped(read, bc):
         return True                       # inversao dia/mes (id 435)
     if read < bc:
-        # Boleto: prorrogacao nao anda para tras (campo vizinho). Guia: prazo legal vence.
-        return not tax_guide
+        if tax_guide:
+            return False                  # guia: o prazo legal impresso vence
+        # Campo vizinho ('Data do Documento'/'Data Processamento') repete a emissao; uma data
+        # posterior a ela e colada no fator e a ficha de um fator adiantado pelo emissor. Sem
+        # emissao nao ha como separar os dois casos, e o fator segue vencendo.
+        emitter_skew = (iss is not None and read > iss
+                        and (bc - read).days <= _EMITTER_FACTOR_SKEW_MAX_DAYS)
+        return not emitter_skew
     return (read - bc).days > _DUE_DATE_EXTENSION_MAX_DAYS
+
+
+def reissue_echoes_emitter_skew(old_due, new_due, bc_due) -> bool:
+    """A "reemissao" so ecoa o fator adiantado pelo emissor? (True = NAO mover o vencimento.)
+
+    Mesmo boleto (barcode identico, conferido por quem chama) lido duas vezes: a conta guarda a
+    data IMPRESSA (`barcode_due_date_supersedes` a preservou) e uma 2a leitura sem emissao ou
+    sem vencimento devolve o FATOR, 1 dia a frente. Sem esta guarda a dedup lia isso como
+    prorrogacao e regravava o vencimento, ate de conta paga, deixando a nota "Vencimento gravado
+    <impresso>" contradizendo a coluna. So casa quando a data nova E o fator e esta a no maximo
+    `_EMITTER_FACTOR_SKEW_MAX_DAYS` dia(s) a frente da gravada: prorrogacao real vai alem do fator.
+    Datas invalidas/ausentes => False (comportamento anterior). Funcao pura."""
+    old, new, bc = _coerce_date(old_due), _coerce_date(new_due), _coerce_date(bc_due)
+    if old is None or new is None or bc is None or new != bc:
+        return False
+    return 0 < (new - old).days <= _EMITTER_FACTOR_SKEW_MAX_DAYS
 
 
 # Prefixos CANONICOS das notas de decisao de vencimento. A nota descreve um ESTADO ("a data
