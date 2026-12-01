@@ -104,7 +104,7 @@ ordem** dos anexos.
 **destruiria contas que existem hoje** — "Porto Seguro" é fornecedor legítimo de vários ramos
 (contas 348, 58 e 617 sobrevivem exatamente por isso).
 
-## Vencimento — o código de barras é autoritativo, menos contra uma PRORROGAÇÃO
+## Vencimento — o código de barras é autoritativo, com exceções (prorrogação, guia, fator adiantado)
 
 O fator de vencimento (posições 6–9) é escrito pelo emissor e é imune à inversão dia/mês que o
 Vision comete ao ler a data impressa. Mas ele só manda quando o barcode é **confiável**:
@@ -117,12 +117,26 @@ Vision comete ao ler a data impressa. Mas ele só manda quando o barcode é **co
 🔴 **Passados os gates, quem arbitra fator × data lida é `febraban.barcode_due_date_supersedes` —
 FONTE ÚNICA, consultada pelos DOIS call sites.** O fator vence quando a data lida: **falta**; é
 **anterior à emissão**; é a **inversão dia/mês** do fator (id 435); é **anterior** a ele (leitura
-de campo vizinho — "Data do Documento", "Data Processamento"); ou está a **mais de 60 dias** depois
+de campo vizinho — "Data do Documento", "Data Processamento"; **exceção:** exatamente 1 dia antes e
+**posterior à emissão conhecida** é fator adiantado pelo EMISSOR e vence a impressa —
+`_EMITTER_FACTOR_SKEW_MAX_DAYS`, contas 2838-2841); ou está a **mais de 60 dias** depois
 (4× a folga medida — acima disso, um dígito de MÊS trocado seria acolhido como prorrogação). 🔴 **E
 vence SEMPRE quando o vencimento é PRESUMIDO** (marca do caminho do corpo): presumido é palpite, não
 papel — submetê-lo à política devolvia "prorrogação" para a data do e-mail e apagava a marca que
 permitiria a um lembrete corrigir depois. Fora disso vence a data **IMPRESSA**, e a divergência vai para
 `processing_notes` (`due_date_extension_note`) — nunca silenciosa.
+
+🔴 **FATOR ADIANTADO PELO EMISSOR** (contas 2838-2841, 01/12/2026): as fichas imprimem dia 23 e as
+linhas digitáveis codificam o dia 24, com DV e valor corretos. As quatro condições da exceção são
+cumulativas: boleto (guia já tem regra própria), emissão conhecida, data lida **posterior** a ela e
+**1 dia** antes do fator. Não alargar o teto sem caso real: o campo vizinho repete a emissão, e o
+resto do histórico medido diverge em 17 dias ou mais. Data **presumida** não ganha a exceção.
+⚠️ Conta já gravada com o dia do fator **não se corrige reprocessando** (a dedup só reemite para
+vencimento posterior): corrigir o dado. Testes: `FatorUmDiaAdiantadoTest`.
+🔴 **A REEMISSÃO não desfaz a exceção** (`_is_factor_echo` + `febraban.reissue_echoes_emitter_skew`): 2ª
+leitura do MESMO barcode sem emissão/vencimento devolve o fator, 1 dia à frente da impressa gravada, e
+o bloco de reemissão regravava o vencimento (até de conta paga) contra a nota. Só é eco com barcode
+idêntico, data nova == fator e ≤ 1 dia à frente; prorrogação real passa. Testes: `ReemissaoEcoCallSiteTest`.
 
 🔴 **PRORROGAÇÃO é a razão da regra.** O beneficiário reimprime a ficha com a data nova e os
 juros "A PARTIR DE" dela, mas a linha digitável mantém o fator ORIGINAL. Medido na RAINHA MARIA:
@@ -515,7 +529,9 @@ código, desfaz o vencimento que um código **descartado** tinha imposto e, no b
 
 🔴 **Datas impressas nesse registro** (`_apply_text_due_to_vision`, só com o código igual ao do
 texto): no boleto e na concessionária (segmentos 2–4) vale o "Vencimento" impresso, **salvo** datas
-diferentes sob o rótulo ou data anterior ao fator confirmado pelo Vision. Em **guia de tributo** o
+diferentes sob o rótulo ou data anterior ao fator confirmado pelo Vision (⚠️ vale inclusive a 1 dia
+de distância: se o Vision leu o dia do fator adiantado e o texto imprime a véspera, fica o do fator,
+com observação). Em **guia de tributo** o
 rótulo só entra sem data lida; a data-limite do texto vence a do modelo, que **só entra com
 contraprova** (vencimento lido ou impresso). **Toda troca pela data impressa vira nota.** O
 **Beneficiário Final** também se aplica ao registro único do tier 2.
