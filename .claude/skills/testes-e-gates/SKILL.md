@@ -99,6 +99,13 @@ ANTHROPIC_API_KEY= py -3 -m pytest tests/ -q
 de `EMAIL_KEYWORDS` conter "boleto". O CI passa (o default do código contém), mas um `.env` local
 sem a keyword derruba 46 casos — `test_honorarios_citation.py` é o modelo de como fixá-la.
 
+🔴 **Chamada PAGA nova no caminho comum de extração se neutraliza no `conftest.py`.** A releitura
+dedicada da data (`_try_due_date_vision`) e a dos boletos (`_try_bank_slips_vision`) rodam em
+registro visual, e o `.env` local tem a chave: sem o fixture autouse, testes alheios chamariam a
+API. Quem as exercita guarda a função real na importação e aplica o próprio `mock.patch.object`
+(`test_damsp_due_date.py`, `test_bank_line_recovery.py`). ⚠️ O fixture só alcança o extrator já
+importado quando ele roda: importe-o no topo do arquivo de teste, não dentro do caso.
+
 🔴 **Call site com VÁRIOS argumentos: um teste por argumento.** O teste da janela `SINCE` executava
 `run_reader`, mas o cenário só variava a pendência: trocar `ctrl.latest_received_at()` por `None`
 ou `known_ids` por `set()` na chamada deixava a suíte inteira verde. Dublê que fixa o argumento no

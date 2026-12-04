@@ -1273,7 +1273,8 @@ a correção, o review light e as melhorias opcionais — [docs/review/2026-10-0
     um ZIP declarado com o tipo errado, 400 pago). No `.docx` a releitura recebe a **imagem
     embutida** e roda **dentro** do `TemporaryDirectory`: fora dele o arquivo já não existe e
     a releitura falharia calada, devolvendo None.
-  - ⚠️ **Exceção deliberada à regra "releitura não recupera"**, que segue valendo para o boleto
+  - ⚠️ **Exceção deliberada à regra "releitura não recupera"** (superada em 2026-12-04 para a linha
+    bancária impressa, ver a conta 3022), que valia então para o boleto
     **bancário**: lá o defeito medido é o campo livre convertido, que nenhum DV externo confere.
     Aqui a linha de 48 tem DV por bloco + DV geral, e a adoção ainda cruza o valor (11 dígitos).
   - O tier 2b reaproveita a mesma adoção com o código que o caminho de **texto** já tinha.
@@ -2545,3 +2546,61 @@ log informava "conteudo de N CT-e gravado". O backfill de 12/08 filtrava em Pyth
 daquele dia existiam e escondiam o defeito. **113 CT-e** ficaram sem rota, peso e frete (o parser lia
 113/113). O teste conferia o TEXTO da URL; hoje avalia o filtro com a semântica de NULL. Correção no
 leitor e backfill no mesmo dia: 171 gravações, 57 anteriores idênticos.
+
+### Data visual com dia e mês trocados — DAMSP, conta 2941 (2026-12-03)
+
+**Sintoma:** guia DAMSP/ISS (R$ 106,94, vencimento impresso **10/12/2026**) gravada com
+**12/10/2026**, já `vencido`, e sem código de barras. A descrição da própria conta dizia
+"até 10/12/2026".
+
+**Causa:** a guia é uma imagem (`pdf_vision`). O modelo converteu `due_date` e `payment_deadline`
+com dia e mês invertidos, o que o cruzamento entre os dois não enxerga, e devolveu a linha digitável
+com 50 dígitos, descartada sem nota nem releitura. Arrecadação não tem fator.
+
+**Correção:** regras na skill `pipeline-extracao`. A conta foi corrigida no banco em 2026-12-04
+(vencimento e linha digitável).
+
+**Medições:**
+
+- Regra de data do convênio 5701 (AAMMDD no início do campo livre): 9 de 9 guias gravadas
+  (402, 465, 466, 902, 903, 1768, 1769, 1863, 2382) e a linha impressa da 2941.
+- 🔴 **Data pedida em `DD/MM/AAAA` no prompt principal — testada e revertida.** Em 20 contas, o
+  vencimento acertou 18 × 17, com valor (20) e código (16) iguais; somada a primeira amostra, **2 de
+  27 documentos perderam o código de barras** (2931, linha de arrecadação com 47 dígitos; 2751, DV
+  bancário refutado).
+- Releitura só da data, em 25 documentos com data ambígua: 23 iguais, 1 troca correta (2941),
+  1 divergência sem troca (1357, conta paga: gravado 03/09, releitura 24/09; só gera observação),
+  nenhuma troca falsa.
+- 8 mutantes vermelhos em `tests/test_damsp_due_date.py`.
+
+**Limites:** a regra do convênio 5701 foi deduzida do acervo, não de manual. A releitura exige
+valor e dia até 12 e custa uma chamada Vision. A procura por
+outras inversões (vencimento mais de 20 dias antes da extração, nas contas visuais) achou só a 2941
+e não enxerga troca que jogue a data para o futuro.
+
+### Código bancário perdido em lote escaneado — conta 3022 (2026-12-04)
+
+**Sintoma:** boleto Safra (R$ 8.303,00, vencimento impresso **02/01/2027**) gravado com
+**01/02/2027** e sem código de barras. Os outros 5 boletos do mesmo PDF saíram certos.
+
+**Causa:** o modelo perdeu 3 dígitos da linha de 47; os 44 restantes passaram pelo filtro de
+comprimento, foram refutados e descartados antes de o fator agir. A conferência de dia e mês só
+rodava com um pagável.
+
+**Medições:**
+
+- Reproduzido na extração do PDF real. A releitura das linhas como impressas devolveu 6 de 6
+  íntegras em duas rodadas.
+- Simulação sem gravar sobre 13 anexos de 22 contas visuais abertas sem código: 21 recuperaram o
+  código, e nas 22 o vencimento gravado foi confirmado (fator ou releitura). Nenhuma troca.
+- Custo no PDF de 6 boletos: uma chamada Vision a mais, cerca de 17 s.
+- O review adversarial achou dois bloqueantes na primeira versão da própria correção (o fator do
+  código descartado e a data presumida venciam o fator recuperado) e o risco de adotar a linha de
+  outra parcela de mesmo valor. Corrigidos, com a simulação repetida e o mesmo resultado —
+  [docs/review/2026-12-04-Features-max.md](../review/2026-12-04-Features-max.md).
+
+**Limites:** parcelas de mesmo valor com duas linhas perdidas ficam sem código; a releitura não
+roda em documento cujo código nunca foi lido e cuja data não é ambígua. A conta 3022 foi corrigida
+no banco em 2026-12-04, e os códigos das 21 recuperáveis foram gravados na mesma data, sem alterar
+vencimento nem situação.
+
