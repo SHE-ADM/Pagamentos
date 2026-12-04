@@ -5,6 +5,7 @@ Projeto: pagamentos | Skill: pdf-contas-pagar | v1.0.0
 
 import os, re, sys, json, argparse, logging, unicodedata, tempfile
 from datetime import datetime, timezone, date
+from functools import cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -548,12 +549,12 @@ from febraban import (  # noqa: F401 — reexport intencional
     _coerce_date, _due_date_plausible, _normalize_barcode_format,
     amount_from_arrecadacao, amount_from_barcode, arrecadacao_44,
     arrecadacao_dv_refuted, arrecadacao_line_is_consistent, arrecadacao_value_refuted,
-    BARCODE_DISCARDED_NOTE_PREFIX,
+    BARCODE_DISCARDED_NOTE_PREFIX, DAMSP_DUE_NOTE_PREFIX, damsp_due_date, damsp_due_date_note,
     authoritative_barcode_due_date, barcode_discarded_note,
     barcode_due_date_supersedes, barcode_dv_refuted, barcode_was_discarded, is_tax_guide,
     due_date_corrected_from, due_date_corrected_note, due_date_extension_note,
     strip_due_date_notes,
-    barcode_self_refuted, due_date_from_barcode,
+    barcode_from_printed_line, barcode_self_refuted, due_date_from_barcode,
     extract_linha_digitavel, is_bank_slip_on_federal_guide, is_boleto_barcode, normalize_barcode,
     normalize_barcode_allow_misread,
 )
@@ -802,6 +803,29 @@ def arrecadacao_deadline_refuted(deadline, doc_due_date) -> bool:
     return gap > _ARRECADACAO_DEADLINE_MAX_GAP_DAYS
 
 
+def _damsp_code_due(rec: dict) -> "str | None":
+    return damsp_due_date(rec.get("barcode"), rec.get("amount"),
+                          rec.get("issue_date") or rec.get("extracted_at"))
+
+
+def apply_damsp_due_date(rec: dict) -> bool:
+    """Vencimento pelo codigo de barras da guia de Sao Paulo. True somente quando a data MUDOU.
+
+    Deterministico, entao vence a data lida pelo modelo ou pelo regex, com nota."""
+    code_due = _damsp_code_due(rec)
+    if code_due is None:
+        return False
+    _drop_absent_due_date_note(rec)
+    current = rec.get("due_date")
+    if str(current or "")[:10] == code_due:
+        return False
+    rec["processing_notes"] = strip_due_date_notes(rec.get("processing_notes"))
+    rec["due_date"] = code_due
+    _append_note(rec, damsp_due_date_note(current, code_due))
+    _settle_due_date_dependents(rec)            # o numero sintetico embute o vencimento
+    return True
+
+
 def apply_arrecadacao_deadline(rec: dict, deadline, *, doc_due_date=None) -> bool:
     """Data-LIMITE de pagamento da GUIA DE ARRECADACAO — a regra canonica, num lugar so.
 
@@ -827,7 +851,11 @@ def apply_arrecadacao_deadline(rec: dict, deadline, *, doc_due_date=None) -> boo
     gravado e PRESERVADO e a divergencia vai para `processing_notes`: nunca silenciosa.
 
     NAO passa por `_due_date_plausible` de proposito — ver `apply_text_due_date`.
-    Idempotente: devolve True somente quando a data MUDOU."""
+    Idempotente: devolve True somente quando a data MUDOU.
+
+    Guia de Sao Paulo (`damsp_due_date`): a data do CODIGO vence a transcrita/impressa."""
+    if _damsp_code_due(rec) is not None:
+        return apply_damsp_due_date(rec)
     if arrecadacao_44(rec.get("barcode")) is None:
         return False
     iso = _iso_date(deadline)
@@ -1670,6 +1698,37 @@ def ensure_due_date(rec: dict, notes: list) -> None:
         notes.append(DUE_DATE_ABSENT_NOTE)
 
 
+# Motivo do descarte por TAMANHO: o modelo inseriu ou comeu digitos da linha de arrecadacao.
+ARRECADACAO_LENGTH_DISCARD_REASON = "linha de arrecadação lida com tamanho inválido"
+# Faixa de comprimento em que o texto devolvido e claramente uma linha digitavel mal transcrita.
+_MISREAD_LINE_LENGTHS = range(40, 57)
+BANK_LENGTH_NOTE_PREFIX = "Linha digitável lida com tamanho inválido"
+_NOTE_DOC_TYPES = frozenset({"nfe", "nfse", "cte"})
+
+
+def _read_date(data: dict, field: str, notes: list) -> "str | None":
+    """Data do modelo (transcrita DD/MM/AAAA, ou ISO) em ISO. Ilegivel => None, com nota."""
+    raw = data.get(field)
+    iso = _iso_date(raw)
+    if iso is None and raw not in (None, "") and str(raw).strip().lower() not in ("null", "none"):
+        notes.append(f"Data ilegível descartada ({field}: {str(raw)[:30]!r})")
+    return iso
+
+
+def _misread_barcode_note(raw, barcode) -> "str | None":
+    """Nota para o codigo que o modelo devolveu e a normalizacao RECUSOU. None = nada a dizer.
+
+    Arrecadacao leva a marca canonica de descarte (aciona a releitura dedicada e protege o
+    titulo na dedup). Nos demais so informa: marcar como descartado um numero qualquer que o
+    modelo pos no campo mudaria as regras de fatura x boleto."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if barcode or len(digits) not in _MISREAD_LINE_LENGTHS:
+        return None
+    if digits.startswith("8"):
+        return barcode_discarded_note(f"{ARRECADACAO_LENGTH_DISCARD_REASON} ({len(digits)} dígitos)")
+    return f"{BANK_LENGTH_NOTE_PREFIX} ({len(digits)} dígitos) — não gravada"
+
+
 # --- Montar registro a partir de JSON (Claude texto ou visao) ---
 def build_record_from_json(pdf_path, data: dict, source: str) -> dict:
     notes = []
@@ -1677,6 +1736,12 @@ def build_record_from_json(pdf_path, data: dict, source: str) -> dict:
     cpf     = re.sub(r"\D", "", str(data.get("supplier_cpf")  or ""))
     # Vision/LLM leu o DOCUMENTO: DV que nao fecha e OCR errando um codigo REAL.
     barcode = normalize_barcode_allow_misread(data.get("barcode"))
+    due_date = _read_date(data, "due_date", notes)
+    issue_date = _read_date(data, "issue_date", notes)
+    if source in VISION_SOURCES:
+        misread = _misread_barcode_note(data.get("barcode"), barcode)
+        if misread:
+            notes.append(misread)
     rec = {
         "source_file": pdf_path.name,
         "document_type": _normalize_doc_type(data.get("document_type") or "outro"),
@@ -1686,8 +1751,8 @@ def build_record_from_json(pdf_path, data: dict, source: str) -> dict:
         "supplier_cpf":  cpf  if len(cpf)  == 11 else None,
         "invoice_number": data.get("invoice_number"),
         "competence_date": data.get("competence_date"),
-        "due_date": data.get("due_date"),
-        "issue_date": data.get("issue_date"),
+        "due_date": due_date,
+        "issue_date": issue_date,
         "amount": _to_decimal(data.get("amount")),
         "currency": data.get("currency") or "BRL",
         "payment_method": data.get("payment_method") or "outro",
@@ -1857,7 +1922,7 @@ def _build_records_vision(pdf_path, raw, source, doc_text=None) -> list:
             apply_arrecadacao_deadline(rec, text_deadline)
         else:
             apply_arrecadacao_deadline(rec, item.get("payment_deadline"),
-                                       doc_due_date=item.get("due_date"))
+                                       doc_due_date=_iso_date(item.get("due_date")))
         # Nº do Documento pelo texto: mesma precedência e mesmo corte de UM pagável da
         # data-limite acima (o regex é do documento inteiro).
         if len(itens) == 1:
@@ -1931,8 +1996,9 @@ def _build_records_text(pdf_path, raw, source) -> list:
         ld = _try_barcode_vision(pdf_path)
         if ld:
             log.info(f"  → barcode recuperado via Vision ({len(ld)} dígitos)")
-    if ld is not None:
-        rec["barcode"] = normalize_barcode_allow_misread(ld)
+    recovered = normalize_barcode_allow_misread(ld)
+    if recovered:
+        rec["barcode"] = recovered
     # Tier 1: valor ausente no texto mas presente no codigo de barras bancario.
     apply_barcode_amount(rec)
     # GUIA DE ARRECADACAO (GNRE/DARE/tributo): o valor a pagar e o "Total a Recolher"
@@ -2187,6 +2253,258 @@ def process_pdf(pdf_path, force_vision=False, pdf_passwords=None):
                 pass
 
 
+# --- Releitura dedicada da DATA (dia e mês trocados) ---
+# O modelo converte a data impressa para ISO e as vezes troca dia e mes (conta 2941). Pedir a
+# transcricao no prompt PRINCIPAL corrige a data mas muda a leitura do codigo de barras (2 de 27
+# documentos perderam o codigo) — por isso a transcricao e pedida aqui, a parte, e so a data.
+_DUE_DATE_ONLY_PROMPT = (
+    "Neste documento financeiro brasileiro, encontre a data limite para pagar. Se houver o rótulo "
+    "'Documento Válido para pagamento', 'Válido para pagamento até', 'Pagar até' ou 'Data limite "
+    "para pagamento', use essa data; senão use a data do rótulo 'Vencimento'. TRANSCREVA "
+    "exatamente como impressa, no formato DD/MM/AAAA. Responda SOMENTE a data. Se não houver, "
+    "responda null."
+)
+DUE_DATE_SWAP_NOTE_PREFIX = "Dia e mês corrigidos pela releitura dedicada da data"
+DUE_DATE_DIVERGES_NOTE_PREFIX = "Releitura da data leu"
+# Perdeu o codigo de barras (a fonte deterministica) e nenhuma releitura confirmou a data ambigua.
+DUE_DATE_UNCONFIRMED_NOTE = ("Vencimento sem confirmação (código de barras descartado; dia e mês "
+                             "podem estar trocados): confira o papel")
+
+# --- Releitura dedicada das LINHAS DIGITAVEIS bancarias (codigo perdido na leitura principal) ---
+# Defeito medido (conta 3022): num PDF com 6 boletos o modelo engoliu 3 digitos de UMA linha de 47,
+# o resto passou por "codigo de 44", foi refutado e descartado — e com ele o fator, que era a unica
+# coisa que desfaria o dia/mes trocado. Pedindo as linhas COMO IMPRESSAS, 6 de 6 voltaram integras.
+_BANK_SLIPS_PROMPT = (
+    "Este documento contém um ou mais boletos bancários brasileiros. Para CADA boleto, transcreva "
+    "exatamente o que está impresso: a linha digitável (47 dígitos, com os pontos e espaços como no "
+    "papel, SEM converter para código de barras), o vencimento no formato DD/MM/AAAA e o valor do "
+    "documento. Recibo do pagador e ficha de compensação do mesmo boleto contam UMA vez. Responda "
+    'SOMENTE um array JSON: [{"linha_digitavel": "...", "vencimento": "DD/MM/AAAA", '
+    '"valor": "0.000,00"}]. Use null no que não estiver legível.'
+)
+
+
+def _try_bank_slips_vision(pdf_path) -> list:
+    """Boletos do documento pela releitura dedicada: `[{barcode, due_date, amount}]`.
+
+    `barcode` so vem preenchido com a linha impressa TOTALMENTE conferida; `due_date` so com a
+    transcricao DD/MM/AAAA. Conferencia opcional: qualquer falha devolve [] com aviso."""
+    import anthropic
+    sufixo = Path(pdf_path).suffix.lower()
+    api_key = os.getenv("ANTHROPIC_API_KEY")
+    if not api_key or (sufixo != ".pdf" and sufixo not in _IMAGE_MEDIA_TYPES):
+        return []
+    try:
+        block, _src = _vision_source_block(Path(pdf_path))
+        client = anthropic.Anthropic(api_key=api_key, timeout=CLAUDE_API_TIMEOUT_SECONDS)
+        _text, data, error = _request_json(
+            lambda: client.messages.create(
+                model=CLAUDE_MODEL, max_tokens=VISION_MAX_TOKENS, temperature=0,
+                messages=[{"role": "user", "content": [
+                    block, {"type": "text", "text": _BANK_SLIPS_PROMPT}]}]),
+            f"releitura dos boletos ({Path(pdf_path).name})")
+        if error is not None:
+            log.warning(f"  Releitura dos boletos sem JSON ({Path(pdf_path).name}): {error}")
+            return []
+        return [_read_slip(item) for item in _json_records(data)]
+    except Exception as e:  # noqa: BLE001 — conferencia opcional: nunca derruba o registro
+        log.warning(f"  Releitura dos boletos falhou ({Path(pdf_path).name}): {e}")
+        return []
+
+
+def _read_slip(item: dict) -> dict:
+    printed = str(item.get("vencimento") or "").strip()
+    return {
+        "barcode": barcode_from_printed_line(item.get("linha_digitavel")),
+        "due_date": _iso_date(printed) if re.fullmatch(r"\d{2}/\d{2}/\d{4}", printed) else None,
+        "amount": _to_decimal(item.get("valor")),
+    }
+
+
+def _same_amount(a, b) -> bool:
+    return a is not None and b is not None and abs(float(a) - float(b)) <= 0.01
+
+
+def _lost_bank_code(rec: dict) -> bool:
+    """O registro visual tinha um codigo BANCARIO e ficou sem ele?"""
+    notes = rec.get("processing_notes") or ""
+    if rec.get("barcode") or rec.get("extraction_source") not in VISION_SOURCES:
+        return False
+    if ARRECADACAO_DV_DISCARD_REASON in notes or ARRECADACAO_LENGTH_DISCARD_REASON in notes:
+        return False
+    if barcode_was_discarded(notes):
+        return True
+    # Documento fiscal traz chave longa no campo (NFS-e nacional: 50 digitos), nao linha de boleto.
+    return BANK_LENGTH_NOTE_PREFIX in notes and rec.get("document_type") not in _NOTE_DOC_TYPES
+
+
+def _bank_line_for(rec: dict, recs: list, slips: list) -> "str | None":
+    """O codigo relido que pertence a `rec`, so quando a correspondencia e UNICA.
+
+    O valor e a chave: um unico registro sem codigo com aquele valor e uma unica linha relida
+    daquele valor que nenhum irmao ja usa. Carne de parcelas iguais com duas perdidas fica sem.
+    Um boleto de mesmo valor SEM linha conferida e com outro vencimento tambem veta: a linha
+    valida pode ser a dele, ou a dele a que falhou."""
+    amount = rec.get("amount")
+    if not amount or sum(
+            1 for r in recs if not r.get("barcode") and _same_amount(r.get("amount"), amount)) != 1:
+        return None
+    taken = {r.get("barcode") for r in recs}
+    found = {s["barcode"] for s in slips
+             if s["barcode"] and s["barcode"] not in taken
+             and _same_amount(amount_from_barcode(s["barcode"]), amount)}
+    if len(found) != 1:
+        return None
+    code = found.pop()
+    own = {s["due_date"] for s in slips if s["barcode"] == code} - {None}
+    unproven = {s["due_date"] for s in slips
+                if not s["barcode"] and _same_amount(s["amount"], amount)} - {None}
+    return None if unproven - own else code
+
+
+def _recover_bank_barcodes(recs: list, read_slips) -> int:
+    """Devolve o codigo de barras bancario perdido e reaplica o fator. Retorna quantos voltaram.
+
+    `read_slips` e a releitura (preguicosa): so e chamada quando ha codigo a recuperar."""
+    lost = [r for r in recs if _lost_bank_code(r) and r.get("amount")]
+    if not lost:
+        return 0
+    # Casamento decidido sobre o estado ORIGINAL: recuperar um nao desambigua o irmao.
+    slips = read_slips()
+    found = [(rec, _bank_line_for(rec, recs, slips)) for rec in lost]
+    recovered = 0
+    for rec, code in found:
+        if code is None:
+            log.info("  → releitura não confirmou a linha digitável — segue sem barcode")
+            continue
+        # Nada do que o codigo perdido (ou a falta de data) decidiu pode passar por "data lida".
+        _undo_discarded_barcode_due_date(rec)
+        _clear_presumed_due_date(rec)
+        _drop_barcode_discard_note(rec)
+        _drop_notes_starting(rec, BANK_LENGTH_NOTE_PREFIX)
+        rec["barcode"] = code
+        apply_boleto_barcode_override(rec)
+        apply_barcode_due_date(rec)
+        _settle_due_date_dependents(rec)
+        recovered += 1
+        log.info("  → linha digitável recuperada pela releitura dedicada")
+    return recovered
+
+
+def _try_due_date_vision(pdf_path) -> "str | None":
+    """Vencimento TRANSCRITO (DD/MM/AAAA) por uma leitura so da data, em ISO. Falha => None."""
+    import anthropic
+    sufixo = Path(pdf_path).suffix.lower()
+    api_key = os.getenv("ANTHROPIC_API_KEY")
+    if not api_key or (sufixo != ".pdf" and sufixo not in _IMAGE_MEDIA_TYPES):
+        return None
+    try:
+        block, _src = _vision_source_block(Path(pdf_path))
+        client = anthropic.Anthropic(api_key=api_key, timeout=CLAUDE_API_TIMEOUT_SECONDS)
+        resp = client.messages.create(
+            model=CLAUDE_MODEL, max_tokens=30, temperature=0,
+            messages=[{"role": "user", "content": [
+                block, {"type": "text", "text": _DUE_DATE_ONLY_PROMPT}]}],
+        )
+        answer = resp.content[0].text.strip()
+    except Exception as e:  # noqa: BLE001 — conferencia opcional: nunca derruba o registro
+        log.warning(f"  Releitura da data falhou ({Path(pdf_path).name}): {e}")
+        return None
+    # So o formato pedido: uma resposta ISO seria a mesma conversao que se quer conferir.
+    return _iso_date(answer) if re.fullmatch(r"\d{2}/\d{2}/\d{4}", answer) else None
+
+
+def _swap_day_month(iso) -> "str | None":
+    """A data com dia e mes trocados, quando a troca produz OUTRA data valida; senao None."""
+    current = _coerce_date(iso)
+    if current is None or current.day > 12 or current.day == current.month:
+        return None
+    return date(current.year, current.day, current.month).isoformat()
+
+
+def _due_date_needs_check(rec: dict, doc_text) -> bool:
+    """So vale pagar a releitura quando a data visual e ambigua e NADA deterministico a confirma."""
+    if rec.get("extraction_source") not in VISION_SOURCES or not rec.get("amount"):
+        return False                                   # sem valor nao vira conta
+    due = str(rec.get("due_date") or "")[:10]
+    if _swap_day_month(due) is None:
+        return False
+    if DUE_DATE_ABSENT_NOTE in (rec.get("processing_notes") or ""):
+        return False                                   # presumida: nao ha leitura a conferir
+    if _damsp_code_due(rec) is not None:
+        return False
+    factor = authoritative_barcode_due_date(
+        rec.get("barcode"), rec.get("amount"),
+        rec.get("issue_date") or rec.get("extracted_at"), issue_date=rec.get("issue_date"))
+    printed = (extract_due_date_from_text(doc_text), extract_payment_deadline_from_text(doc_text))
+    return due != factor and due not in printed
+
+
+def _slip_due_date(rec: dict, recs: list, slips: list) -> "str | None":
+    """Vencimento relido do boleto de `rec` num documento com VARIOS pagaveis, ou None.
+
+    Com codigo de barras, casa por ele. Sem codigo, por valor — e so se o valor for de um unico
+    registro e as linhas daquele valor concordarem numa data."""
+    code, amount = rec.get("barcode"), rec.get("amount")
+    if code:
+        dates = {s["due_date"] for s in slips if s["barcode"] == code}
+    elif sum(1 for r in recs if _same_amount(r.get("amount"), amount)) == 1:
+        dates = {s["due_date"] for s in slips if _same_amount(s["amount"], amount)}
+    else:
+        return None
+    dates.discard(None)
+    return dates.pop() if len(dates) == 1 else None
+
+
+def _verify_ambiguous_due_date(pdf_path, recs: list, doc_text=None, read_slips=None) -> int:
+    """Confere dia x mes dos registros visuais ambiguos. Retorna quantas datas foram trocadas.
+
+    Altera apenas quando a releitura devolve EXATAMENTE a troca; outra divergencia nao diz qual
+    leitura errou e vira observacao. O texto do documento so confirma quando ha UM pagavel."""
+    single = len(recs) == 1
+    targets = [r for r in recs if _due_date_needs_check(r, doc_text if single else None)]
+    swapped = 0
+    for rec in targets:
+        if single:
+            reread = _try_due_date_vision(pdf_path)
+        else:
+            slips = read_slips() if read_slips else _try_bank_slips_vision(pdf_path)
+            reread = _slip_due_date(rec, recs, slips)
+        swapped += _apply_reread_due_date(rec, reread)
+    return swapped
+
+
+def _apply_reread_due_date(rec: dict, reread) -> bool:
+    current = str(rec["due_date"])[:10]
+    if reread is None:
+        if _lost_bank_code(rec):
+            _append_note_once(rec, DUE_DATE_UNCONFIRMED_NOTE)
+        return False
+    if reread == current:
+        return False
+    issued = str(rec.get("issue_date") or "")[:10]
+    if reread != _swap_day_month(current) or (issued and reread < issued):
+        _append_note_once(rec, f"{DUE_DATE_DIVERGES_NOTE_PREFIX} {reread} e o vencimento ficou "
+                               f"{current}: confira o papel")
+        return False
+    rec["processing_notes"] = strip_due_date_notes(rec.get("processing_notes"))
+    rec["due_date"] = reread
+    _append_note(rec, f"{DUE_DATE_SWAP_NOTE_PREFIX}: {current} → {reread}")
+    _settle_due_date_dependents(rec)
+    return True
+
+
+def _finish_vision_records(pdf_path, recs: list, doc_text=None) -> None:
+    """Conferencias dedicadas de uma leitura visual, nesta ordem: codigos perdidos (arrecadacao e
+    bancario, que trazem a data do proprio codigo) e so depois dia x mes no que sobrar.
+
+    A releitura dos boletos e UMA chamada por documento, e so quando alguem precisa dela."""
+    read_slips = cache(lambda: _try_bank_slips_vision(pdf_path))
+    _recover_arrecadacao_barcode(pdf_path, recs)
+    _recover_bank_barcodes(recs, read_slips)
+    _verify_ambiguous_due_date(pdf_path, recs, doc_text, read_slips)
+
+
 # --- Extrair os documentos de um PDF (1+ pagáveis) ---
 _TIER2_AMOUNT = "valor"
 _TIER2_DUE_DATE = "vencimento"
@@ -2255,14 +2573,19 @@ def _adopt_arrecadacao_barcode(vrec: dict, candidate) -> bool:
         return False
     vrec["barcode"] = normalize_barcode_allow_misread(candidate)
     _drop_barcode_discard_note(vrec)
+    apply_damsp_due_date(vrec)
     return True
+
+
+def _drop_notes_starting(rec: dict, prefix: str) -> None:
+    restantes = [s for s in (rec.get("processing_notes") or "").split(" | ")
+                 if s and not s.startswith(prefix)]
+    rec["processing_notes"] = " | ".join(restantes) or None
 
 
 def _drop_barcode_discard_note(rec: dict) -> None:
     """Retira a marca de descarte quando o registro volta a ter um codigo confiavel."""
-    restantes = [s for s in (rec.get("processing_notes") or "").split(" | ")
-                 if s and not s.startswith(BARCODE_DISCARDED_NOTE_PREFIX)]
-    rec["processing_notes"] = " | ".join(restantes) or None
+    _drop_notes_starting(rec, BARCODE_DISCARDED_NOTE_PREFIX)
 
 
 def _is_trusted_payment_code(code) -> bool:
@@ -2461,12 +2784,14 @@ def _recover_arrecadacao_barcode(pdf_path, recs: list) -> bool:
     """Releitura DEDICADA da linha de arrecadacao quando o Vision descartou o codigo.
 
     Estreita de proposito: so com UM registro (com N, nao ha como saber de qual guia e a
-    linha relida) e so quando o descarte foi de ARRECADACAO (`ARRECADACAO_DV_DISCARD_REASON`).
-    Para boleto BANCARIO a regra segue "releitura nao recupera": la o defeito medido e o
-    campo livre convertido, que nenhum DV externo confere. Aqui a linha de 48 traz DV por
-    bloco + DV geral, e a adocao ainda exige o valor embutido == valor lido.
+    linha relida) e so quando o descarte foi de ARRECADACAO, por DV ou por tamanho.
+    A linha de 48 traz DV por bloco + DV geral, e a adocao ainda exige o valor embutido ==
+    valor lido. O boleto BANCARIO tem releitura propria (`_recover_bank_barcodes`), que so
+    adota a linha de 47 impressa, nunca a forma de 44.
     Falha da releitura nunca derruba o registro: `_try_barcode_vision` devolve None."""
-    if len(recs) != 1 or ARRECADACAO_DV_DISCARD_REASON not in (recs[0].get("processing_notes") or ""):
+    notes = (recs[0].get("processing_notes") or "") if len(recs) == 1 else ""
+    if not any(reason in notes for reason in
+               (ARRECADACAO_DV_DISCARD_REASON, ARRECADACAO_LENGTH_DISCARD_REASON)):
         return False
     ld = _try_barcode_vision(pdf_path)
     if ld and _adopt_arrecadacao_barcode(recs[0], ld):
@@ -2502,9 +2827,11 @@ def _tier2_vision(pdf_path, recs: list, doc_text) -> list:
     if len(vrecs) == 1:
         _adopt_arrecadacao_barcode(vrecs[0], recs[0].get("barcode"))
         _adopt_text_barcode(vrecs[0], doc_text, _first_payload_item(vraw))
-        _recover_arrecadacao_barcode(pdf_path, vrecs)   # so age se o codigo foi descartado
+        _finish_vision_records(pdf_path, vrecs, doc_text)
         # O registro deixou de vir do texto, mas a regra do credor real continua valendo.
         apply_beneficiario_final(vrecs[0], doc_text)
+    else:
+        _finish_vision_records(pdf_path, vrecs)
     return vrecs
 
 
@@ -2536,7 +2863,7 @@ def _extract_records(pdf_path, force_vision=False) -> list:
                 raw, src = extract_with_vision(pdf_path)
         recs = build_records(pdf_path, raw, src, doc_text=doc_text)
         if src == "pdf_vision":
-            _recover_arrecadacao_barcode(pdf_path, recs)
+            _finish_vision_records(pdf_path, recs, doc_text)
         if len(recs) > 1:
             log.info(f"  → {len(recs)} pagáveis lidos do documento")
         # Tier 2: texto extraiu o documento mas sem valor, e o codigo de barras
@@ -2574,7 +2901,7 @@ def _extract_image(img_path) -> list:
     try:
         raw, src = extract_with_vision(img_path)
         recs = build_records(img_path, raw, src)
-        _recover_arrecadacao_barcode(img_path, recs)
+        _finish_vision_records(img_path, recs)
         return recs
     except Exception as e:
         if _is_api_unavailable(e):
@@ -2626,7 +2953,7 @@ def _extract_docx(docx_path) -> list:
             # determinística e vence o campo do modelo. Fica DENTRO do bloco porque a
             # releitura da linha de arrecadação precisa do temporário ainda existindo.
             recs = build_records(docx_path, raw, "docx_vision", doc_text=texto)
-            _recover_arrecadacao_barcode(imagem, recs)
+            _finish_vision_records(imagem, recs, texto)
             return recs
     except Exception as e:
         if _is_api_unavailable(e):
