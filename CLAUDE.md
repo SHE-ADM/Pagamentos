@@ -725,12 +725,13 @@ fator (**salvo 1 dia antes E depois da emissão**: fator adiantado pelo emissor,
 ressalva. 🔴 **Guia de tributo** (`is_tax_guide`): lida ANTES do fator = prazo legal, vence (1757),
 inclusive quando só o ASSUNTO a reclassifica (a gravação a relê da nota "corrigido"). Gates: valor ==
 `amount` (463), `venc >= emissão` (473/474); `ref_date` = do **documento**; **fator 0 = à vista**; 🔴 **PRESUMIDO: fator vence sempre**.
+🔴 **Visual (2941/3022):** guia de SP, vale o CÓDIGO; **sem DD/MM no prompt principal**; bancário perdido só volta pela linha IMPRESSA conferida (skill).
 
 🔴 **Barcode que se REFUTA é DESCARTADO** — o OCR desloca dígitos e gera código de comprimento
 válido com valor 10×; código corrompido não casa a 2ª via e nasce conta duplicada. 🔴 **No VISUAL há
 2ª barreira, o DV geral**: bancário com o campo livre convertido errado (**20 códigos, 100%
-`pdf_vision`** — o prompt exige **transcrever**) e **arrecadação** de blocos embaralhados (1863; releitura
-nas 3 fontes visuais, só se o valor bater). 🔴 **O descarte roda no FIM e é MARCADO**: o código dita o vencimento antes de
+`pdf_vision`** — o prompt exige **transcrever**) e **arrecadação** de blocos embaralhados (1863) ou tamanho errado (2941;
+releitura nas 3 fontes visuais, só se o valor bater). 🔴 **O descarte roda no FIM e é MARCADO**: o código dita o vencimento antes de
 sair, e a dedup não funde irmãs — **nem ambas descartadas** (veto por título distinto; ver a skill).
 
 🔴 **Resposta do modelo TRUNCADA nunca vira dado.** JSON cortado virava registro vazio logado como
@@ -788,7 +789,7 @@ Catálogo dos tipos e os casos que originaram cada regra:
   🔴 **`apply_arrecadacao_deadline` é a FONTE ÚNICA da decisão do vencimento**, e o gate é o
   **barcode** (`arrecadacao_44`), nunca o `document_type` do LLM. Muda só a *procedência* da
   data: no texto sai por regex; no visual vem do campo **`payment_deadline`** do prompt — o
-  modelo **transcreve**, o código decide. Texto disponível **vence** o campo do modelo.
+  modelo **transcreve**, o código decide. Texto disponível **vence** o campo; a guia de SP, ambos.
   🔴 **A data transcrita pelo modelo CRUZA com o vencimento lido do MESMO documento**
   (`arrecadacao_deadline_refuted`, teto de **180 dias**, nas **duas direções**): um dígito de ANO
   trocado grava conta que **NUNCA vence**, sem erro. É **opt-in pela PROCEDÊNCIA** (a data do TEXTO

@@ -186,12 +186,12 @@ a exigir a linha digitável **como impressa**, proibindo a conversão. Perder a 
 é aceitável porque a linha sem barcode deixou de ser confundida com fatura (isenção de carnê).
 🔴 **A barreira cobre ARRECADAÇÃO também** (`arrecadacao_dv_refuted`): o Vision devolveu a DAMSP
 da conta 1863 com os blocos EMBARALHADOS, e a `barcode_dv_refuted` não a via. Descartado um código
-de arrecadação, **e só ele**, `_recover_arrecadacao_barcode` relê a linha de 48 como impressa e a
+de arrecadação (por DV **ou por tamanho**), **e só ele**, `_recover_arrecadacao_barcode` relê a linha de 48 como impressa e a
 adota só com DV geral íntegro **e** valor embutido == valor lido. Vale nas **três** fontes visuais
 (`pdf_vision`, `image_vision`, `docx_vision`): `_try_barcode_vision` aceita PDF **ou imagem**
 (bloco por `_vision_source_block`; `.docx` segue recusado), e no `.docx` a releitura roda
-**dentro** do `TemporaryDirectory`, com a imagem embutida ainda existindo. Para o bancário a regra
-"releitura não recupera" segue valendo.
+**dentro** do `TemporaryDirectory`, com a imagem embutida ainda existindo. O bancário só volta pela linha
+**impressa** inteira (seção da conta 3022); uma forma de 44 relida nunca é adotada.
 
 ## PDF cujo único texto é a MOLDURA do navegador
 
@@ -208,6 +208,47 @@ bancário fica fora (o fator já dá a data). Vision sem data lida ⇒ mantém o
 🔴 **A marca de presunção sai quando a data é LIDA** (`_drop_absent_due_date_note`) — nos três
 pontos que trocam a data presumida: fator, rótulo "Vencimento" e data-limite da guia.
 Testes: `tests/test_browser_print_guia.py`. Detalhe: `docs/knowledge/pipeline-extracao.md`.
+
+## Data visual com dia e mês trocados (conta 2941, 03/12/2026)
+
+DAMSP impressa pelo navegador: vencimento 10/12 gravado como 12/10, e a linha de 48 devolvida com
+50 dígitos, recusada sem nota nem releitura. A arrecadação não tem fator, então nada segurava a data.
+
+- 🔴 **Guia de São Paulo (convênio 5701, segmento 1): a data está no código** (AAMMDD no início do
+  campo livre). `febraban.damsp_due_date` exige linha de 48 com os 5 DVs, valor == `amount` e data a
+  ≤ 730 dias. Vence a data lida e a impressa, no extrator (`apply_arrecadacao_deadline`) e na
+  gravação (`_apply_damsp_due_date`). Regra observada no acervo (9 de 9 guias), não de manual.
+- 🔴 **Sem fonte determinística, a data visual ambígua (dia ≤ 12) é relida à parte**
+  (`_verify_ambiguous_due_date`, por registro com valor; com N pagáveis, pela releitura dos
+  boletos). Só troca quando a releitura devolve EXATAMENTE dia e mês invertidos; outra divergência
+  vira observação. Medido: 25 documentos, 23 iguais, 1 troca certa, 1 divergência, nenhuma troca
+  falsa.
+- 🔴 **NÃO pedir `DD/MM/AAAA` no `EXTRACTION_PROMPT`**: testado, corrige a data mas altera a leitura
+  da linha digitável — 2 de 27 documentos perderam o código de barras (contas 2931 e 2751). Toda
+  mudança no prompt principal exige comparação antigo × novo em documentos reais.
+- **Datas do modelo passam por `_iso_date`**: ilegível nunca chega crua ao `due_date` (vira data
+  presumida, com nota).
+- **Linha com tamanho inválido (40–56 dígitos, visual) não some em silêncio:** arrecadação leva a
+  marca de descarte e aciona a releitura dedicada do código; bancária só ganha nota. Arrecadação de
+  47 (`8` + id_valor 6–9) não é mais convertida em boleto.
+- Testes: `tests/test_damsp_due_date.py`. O `conftest.py` neutraliza as duas releituras na suíte.
+
+## Código bancário perdido na leitura visual (conta 3022, 04/12/2026)
+
+PDF escaneado com 6 boletos: em um, o modelo engoliu 3 dígitos da linha de 47; o resto passou por
+código de 44, foi refutado, e a data 02/01 ficou gravada como 01/02. Sem o fator, nada a desfazia.
+
+- 🔴 **A linha perdida é relida COMO IMPRESSA** (`_recover_bank_barcodes`, uma chamada por
+  documento, só quando há código perdido ou data ambígua em lote). Adoção só com 47 dígitos, os
+  **3 DVs de campo** + DV geral (`febraban.barcode_from_printed_line`), valor igual e
+  correspondência única. Boleto de mesmo valor sem linha conferida e com outro vencimento veta.
+- 🔴 **Antes de adotar, sai tudo o que o código perdido ou a falta de data decidiram**
+  (`_undo_discarded_barcode_due_date`, `_clear_presumed_due_date`): senão o fator errado ou o
+  "hoje" passam por "data lida" e vencem o fator certo como prorrogação.
+- Sem confirmação, conta que perdeu o código e tem data ambígua leva observação
+  (`DUE_DATE_UNCONFIRMED_NOTE`). A troca de dia e mês nunca leva a data para antes da emissão.
+- Medido em 13 anexos reais, sem gravar: 21 de 22 contas abertas sem código o recuperaram.
+- Testes: `tests/test_bank_line_recovery.py`.
 
 ## Lembrete de vencimento — corrige a data PRESUMIDA (`apply_due_date_reminder`)
 
