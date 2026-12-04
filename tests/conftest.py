@@ -11,9 +11,21 @@ O fixture abaixo remove a variável durante CADA teste (vale também para `unitt
 O teste que precisa do alerta ligado define a variável por conta própria, com `mock.patch.dict`.
 """
 
+import sys
+
 import pytest
 
 
 @pytest.fixture(autouse=True)
 def _reader_alert_disabled(monkeypatch):
     monkeypatch.delenv("READER_ALERT_TO", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _due_date_reread_disabled(monkeypatch):
+    """Nenhum teste paga as releituras dedicadas (data e linhas dos boletos): o `.env` real
+    carrega a chave da API. O teste que as exercita aplica o próprio `mock.patch.object`."""
+    module = sys.modules.get("extract_pdf")
+    if module is not None:
+        monkeypatch.setattr(module, "_try_due_date_vision", lambda _path: None)
+        monkeypatch.setattr(module, "_try_bank_slips_vision", lambda _path: [])

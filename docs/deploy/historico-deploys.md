@@ -1,5 +1,33 @@
 # Histórico de deploys
 
+## 2026-12-04 (2º) — Código bancário perdido em lote escaneado
+
+`febraban.py` + `extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34.
+Sem dependência nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** a linha digitável bancária perdida é relida como impressa e adotada só quando
+conferida; a conferência de dia e mês vale para documento com vários boletos.
+**Origem:** conta 3022 (02/01 gravado como 01/02), corrigida no banco na mesma data. Os códigos de
+outras 21 contas em aberto foram gravados na mesma data, sem alterar vencimento nem situação.
+**SHA-256 conferido** na produção contra o DEV: `5fac9ffaea74` `febraban.py`, `1864d6b1348f`
+manifesto (`extract_pdf.py`, `a1f8f64c8155`, coberto pela paridade).
+**Lição:** a conferência de dia e mês entregue horas antes só valia para um pagável; o caso seguinte
+veio de um lote. Defesa nova se mede também em documento com vários boletos.
+**Não conferido:** nenhum lote real processado desde a cópia.
+
+## 2026-12-04 — Vencimento com dia e mês trocados na leitura visual
+
+`febraban.py` + `extract_pdf.py` + `read_emails.py` + manifesto, copiados pelo usuário.
+`check_deploy_parity.py` 34/34, exit 0. Sem dependência nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** releitura dedicada da data quando dia e mês podem se confundir; linha
+digitável de tamanho inválido deixa de sumir em silêncio; guia de São Paulo tira o vencimento do
+código de barras.
+**Origem:** conta 2941 (10/12 gravado como 12/10), corrigida no banco na mesma data.
+**SHA-256 conferido** na produção contra o DEV (`8732153393e8` `febraban.py`, `740e3c2fafc1`
+`extract_pdf.py`, `2220e4670e66` `read_emails.py`, `2bad8f60d618` manifesto).
+**Não conferido:** nenhum documento real processado pela releitura desde a cópia.
+
 ## 2026-12-01 (5º) — Eco do fator na reemissão
 
 `read_emails.py` + `febraban.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py`
