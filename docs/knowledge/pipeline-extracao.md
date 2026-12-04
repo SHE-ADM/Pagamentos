@@ -2599,6 +2599,10 @@ rodava com um pagável.
   outra parcela de mesmo valor. Corrigidos, com a simulação repetida e o mesmo resultado —
   [docs/review/2026-12-04-Features-max.md](../review/2026-12-04-Features-max.md).
 
+- Revisão automática do PR: outro boleto de mesmo valor sem linha **e sem data** legíveis não
+  vetava a adoção. Corrigido: só não veta quem traz a mesma data da linha candidata. A conferência de
+  data por valor tinha o mesmo descarte e agora exige que todas as entradas daquele valor concordem.
+
 **Limites:** parcelas de mesmo valor com duas linhas perdidas ficam sem código; a releitura não
 roda em documento cujo código nunca foi lido e cuja data não é ambígua. A conta 3022 foi corrigida
 no banco em 2026-12-04, e os códigos das 21 recuperáveis foram gravados na mesma data, sem alterar
