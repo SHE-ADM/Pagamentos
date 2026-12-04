@@ -241,7 +241,8 @@ código de 44, foi refutado, e a data 02/01 ficou gravada como 01/02. Sem o fato
 - 🔴 **A linha perdida é relida COMO IMPRESSA** (`_recover_bank_barcodes`, uma chamada por
   documento, só quando há código perdido ou data ambígua em lote). Adoção só com 47 dígitos, os
   **3 DVs de campo** + DV geral (`febraban.barcode_from_printed_line`), valor igual e
-  correspondência única. Boleto de mesmo valor sem linha conferida e com outro vencimento veta.
+  correspondência única. Boleto de mesmo valor sem linha conferida veta, salvo com a **mesma** data
+  (sem data legível também veta).
 - 🔴 **Antes de adotar, sai tudo o que o código perdido ou a falta de data decidiram**
   (`_undo_discarded_barcode_due_date`, `_clear_presumed_due_date`): senão o fator errado ou o
   "hoje" passam por "data lida" e vencem o fator certo como prorrogação.

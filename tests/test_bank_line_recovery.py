@@ -193,6 +193,18 @@ class NadaDoCodigoPerdidoSobreviveTest(unittest.TestCase):
         recs, _ = _extrair([_item(), _item_irmao()], slips=[outra, ilegivel])
         self.assertIsNone(recs[0]["barcode"])
 
+    def test_outra_parcela_sem_linha_nem_data_tambem_veta(self):
+        muda = {"barcode": None, "due_date": None, "amount": VALOR}
+        recs, _ = _extrair([_item(), _item_irmao()], slips=[_slip(due="2027-02-02"), muda])
+        self.assertIsNone(recs[0]["barcode"])
+        self.assertIn(E.DUE_DATE_UNCONFIRMED_NOTE, recs[0]["processing_notes"])
+
+    def test_entrada_repetida_com_a_mesma_data_nao_veta(self):
+        """Recibo e ficha do mesmo boleto, um deles com a linha ilegível."""
+        repetida = {"barcode": None, "due_date": VENCIMENTO, "amount": VALOR}
+        recs, _ = _extrair([_item(), _item_irmao()], slips=[_slip(), repetida])
+        self.assertEqual(recs[0]["barcode"], CODIGO)
+
     def test_troca_para_antes_da_emissao_so_anota(self):
         rec = {"due_date": "2026-12-01", "issue_date": "2026-11-20", "amount": VALOR}
         self.assertFalse(E._apply_reread_due_date(rec, "2026-01-12"))
@@ -229,6 +241,11 @@ class DiaMesEmLoteTest(unittest.TestCase):
     def test_datas_discordantes_do_mesmo_valor_nao_trocam(self):
         rec = self._lote([self._so_data(VENCIMENTO), self._so_data(INVERTIDA)])[0]
         self.assertEqual(rec["due_date"], INVERTIDA)
+
+    def test_outra_entrada_do_mesmo_valor_sem_data_nao_deixa_trocar(self):
+        rec = self._lote([self._so_data(VENCIMENTO), self._so_data(None)])[0]
+        self.assertEqual(rec["due_date"], INVERTIDA)
+        self.assertNotIn(E.DUE_DATE_SWAP_NOTE_PREFIX, rec["processing_notes"] or "")
 
     def test_valor_repetido_entre_registros_nao_casa(self):
         recs, _ = _extrair([_item(barcode=None), _item(barcode=None, invoice_number="y")],

@@ -817,7 +817,7 @@ def apply_damsp_due_date(rec: dict) -> bool:
         return False
     _drop_absent_due_date_note(rec)
     current = rec.get("due_date")
-    if str(current or "")[:10] == code_due:
+    if str(current or "").startswith(code_due):
         return False
     rec["processing_notes"] = strip_due_date_notes(rec.get("processing_notes"))
     rec["due_date"] = code_due
@@ -2343,8 +2343,9 @@ def _bank_line_for(rec: dict, recs: list, slips: list) -> "str | None":
 
     O valor e a chave: um unico registro sem codigo com aquele valor e uma unica linha relida
     daquele valor que nenhum irmao ja usa. Carne de parcelas iguais com duas perdidas fica sem.
-    Um boleto de mesmo valor SEM linha conferida e com outro vencimento tambem veta: a linha
-    valida pode ser a dele, ou a dele a que falhou."""
+    Um boleto de mesmo valor SEM linha conferida tambem veta, salvo quando traz a MESMA data da
+    linha candidata: com outra data, ou sem data legivel, a linha valida pode ser a do outro
+    titulo e a que falhou, a deste."""
     amount = rec.get("amount")
     if not amount or sum(
             1 for r in recs if not r.get("barcode") and _same_amount(r.get("amount"), amount)) != 1:
@@ -2358,7 +2359,7 @@ def _bank_line_for(rec: dict, recs: list, slips: list) -> "str | None":
     code = found.pop()
     own = {s["due_date"] for s in slips if s["barcode"] == code} - {None}
     unproven = {s["due_date"] for s in slips
-                if not s["barcode"] and _same_amount(s["amount"], amount)} - {None}
+                if not s["barcode"] and _same_amount(s["amount"], amount)}
     return None if unproven - own else code
 
 
@@ -2444,7 +2445,8 @@ def _slip_due_date(rec: dict, recs: list, slips: list) -> "str | None":
     """Vencimento relido do boleto de `rec` num documento com VARIOS pagaveis, ou None.
 
     Com codigo de barras, casa por ele. Sem codigo, por valor — e so se o valor for de um unico
-    registro e as linhas daquele valor concordarem numa data."""
+    registro e TODAS as entradas daquele valor concordarem numa data. Entrada sem data legivel
+    conta como discordancia: a unica data legivel pode ser a de outro titulo."""
     code, amount = rec.get("barcode"), rec.get("amount")
     if code:
         dates = {s["due_date"] for s in slips if s["barcode"] == code}
@@ -2452,7 +2454,6 @@ def _slip_due_date(rec: dict, recs: list, slips: list) -> "str | None":
         dates = {s["due_date"] for s in slips if _same_amount(s["amount"], amount)}
     else:
         return None
-    dates.discard(None)
     return dates.pop() if len(dates) == 1 else None
 
 
