@@ -3,7 +3,8 @@
 ## 2026-12-07 — Veto por boleto sem linha e gate de documento fiscal
 
 `extract_pdf.py` + manifesto, copiados pelo usuário em **duas rodadas** no mesmo dia (a 2ª depois
-dos opcionais do review). `check_deploy_parity.py` 34/34 nas duas. `febraban.py` não mudou desde
+dos opcionais do review). ⏳ Uma 3ª cópia (o gate fiscal passou a respeitar PIX/boleto, por achado
+da revisão do PR) **ainda não foi feita**. `check_deploy_parity.py` 34/34 nas duas. `febraban.py` não mudou desde
 2026-12-04 (`5fac9ffaea74`). Sem dependência nova e sem tarefa a registrar de novo.
 
 **O que foi ao ar:** a linha relida não é adotada quando outro boleto de mesmo valor está ilegível
