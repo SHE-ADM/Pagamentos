@@ -44,6 +44,10 @@ DAMSP_VENCIMENTO = "2026-10-13"
 
 BOLETO_BANCARIO = "23792152400000502400289090000010602503122940"
 
+# Arrecadação de OUTRO convênio (GNRE real): o código não traz a data — só o papel.
+GUIA_SEM_DATA = "858800000008475100902623120120260736170318519000"
+GUIA_SEM_DATA_VALOR = 47.51
+
 
 def _json_visual(**over):
     base = {"document_type": "iss", "amount": DAMSP_VALOR, "due_date": DAMSP_VENCIMENTO,
@@ -219,7 +223,7 @@ class Tier2VencimentoTest(unittest.TestCase):
     TEXTO = ("Relatório de impressão gerado pelo portal do contribuinte municipal — "
              "documento de arrecadação anexo em imagem, sem campos em texto.\n")
 
-    def _extrair(self, visual, barcode_texto=DAMSP_48):
+    def _extrair(self, visual, barcode_texto=GUIA_SEM_DATA):
         with mock.patch.object(E, "is_scanned_pdf", return_value=False), \
                 mock.patch.object(E, "extract_with_pdfplumber",
                                   return_value=(self.TEXTO, "pdf_text")), \
@@ -233,16 +237,23 @@ class Tier2VencimentoTest(unittest.TestCase):
         return recs, vis
 
     def test_guia_sem_data_no_texto_vai_ao_vision_e_herda_o_codigo_do_texto(self):
-        recs, vis = self._extrair(_json_visual(barcode=None))
+        recs, vis = self._extrair(_json_visual(amount=GUIA_SEM_DATA_VALOR, barcode=None))
         vis.assert_called_once()
         self.assertEqual(recs[0]["due_date"], DAMSP_VENCIMENTO)
-        self.assertEqual(recs[0]["barcode"], DAMSP_48)
+        self.assertEqual(recs[0]["barcode"], GUIA_SEM_DATA)
         self.assertFalse(F.barcode_was_discarded(recs[0].get("processing_notes")))
 
     def test_vision_tambem_sem_data_mantem_o_texto(self):
-        recs, _ = self._extrair(_json_visual(due_date=None, barcode=None))
+        recs, _ = self._extrair(_json_visual(amount=GUIA_SEM_DATA_VALOR, due_date=None,
+                                              barcode=None))
         self.assertEqual(recs[0]["extraction_source"], "pdf_text")
-        self.assertEqual(recs[0]["barcode"], DAMSP_48)
+        self.assertEqual(recs[0]["barcode"], GUIA_SEM_DATA)
+
+    def test_guia_de_sao_paulo_tira_a_data_do_codigo_sem_pagar_vision(self):
+        recs, vis = self._extrair(_json_visual(), barcode_texto=DAMSP_48)
+        vis.assert_not_called()
+        self.assertEqual(recs[0]["due_date"], DAMSP_VENCIMENTO)
+        self.assertNotIn(E.DUE_DATE_ABSENT_NOTE, recs[0]["processing_notes"] or "")
 
     def test_boleto_bancario_nao_dispara_tier2_de_vencimento(self):
         """Boleto bancário tem fator: a data sai do código, não há Vision extra a pagar."""

@@ -535,6 +535,33 @@ def _apply_barcode_due_date(payload: dict) -> None:
     payload["processing_notes"] = f"{notes} | {note}" if notes else note
 
 
+def _apply_damsp_due_date(payload: dict) -> None:
+    """Vencimento pelo codigo de barras da guia de Sao Paulo no choke point de gravacao.
+
+    Cobre o que nao passa pelo extrator (corpo do e-mail, reprocessos). Politica e redacao sao
+    do `febraban.damsp_due_date`; sem ele, nada muda. Falha nunca derruba a gravacao, mas loga."""
+    derive = _febraban_fn("damsp_due_date") if payload.get("barcode") else None
+    note_fn = _febraban_fn("damsp_due_date_note") if derive else None
+    if derive is None or note_fn is None:
+        return
+    try:
+        code_due = derive(payload.get("barcode"), payload.get("amount"),
+                          payload.get("issue_date") or payload.get("extracted_at"))
+    except Exception:
+        log.exception("  [BARCODE] falha ao ler o vencimento da guia de SP — mantido o extraido")
+        return
+    if not code_due:
+        return
+    current = str(payload.get("due_date") or "")[:10]
+    notes = _without_due_date_markers(payload.get("processing_notes"))
+    if current != code_due:
+        notes = _strip_due_date_notes(notes)
+        note = note_fn(current, code_due)
+        notes = f"{notes} | {note}" if notes else note
+        payload["due_date"] = code_due
+    payload["processing_notes"] = notes
+
+
 def _restore_tax_guide_deadline(payload: dict, bc_due: str, supersedes, note_fn) -> None:
     """Devolve a data-limite IMPRESSA a uma guia que o EXTRATOR tratou como boleto.
 
@@ -1194,6 +1221,7 @@ class SupabaseControl:
             payload = strip_transient_fields(payload)
             if not due_date_fixed:
                 _apply_barcode_due_date(payload)  # rede de seguranca: vencimento pelo fator do barcode
+                _apply_damsp_due_date(payload)    # guia de SP: nao tem fator, a data esta no codigo
             _apply_status_id(payload)
             # Empresa pagadora (regra LEBIANCO) — rede de seguranca UNIVERSAL: os caminhos que
             # veem o corpo/anexo ja gravaram sk_company (e este no-op respeita), mas qualquer
