@@ -2603,8 +2603,8 @@ rodava com um pagável.
   vetava a adoção. Corrigido: só não veta quem traz a mesma data da linha candidata. A conferência de
   data por valor tinha o mesmo descarte e agora exige que todas as entradas daquele valor concordem.
 
-- Opcionais do review, fechados em 2026-12-07: documento fiscal sem código deixou de pagar a
-  releitura da data; o `conftest` passou a importar o extrator; e os testes de guia de SP ganharam
+- Opcionais do review, fechados em 2026-12-07: documento fiscal sem código e sem PIX/boleto
+  deixou de pagar a releitura da data; o `conftest` passou a importar o extrator; e os testes de guia de SP ganharam
   relógio fixo — medido, 6 casos falhavam com a máquina em 2029.
 
 **Limites:** parcelas de mesmo valor com duas linhas perdidas ficam sem código; a releitura não
