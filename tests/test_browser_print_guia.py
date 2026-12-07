@@ -28,6 +28,11 @@ sys.path.insert(0, str(_SCRIPTS_DIR))
 import extract_pdf as E   # noqa: E402
 import febraban as F      # noqa: E402
 
+import pytest             # noqa: E402
+
+# Oráculos de 2026: o "hoje" da máquina não pode entrar na conta (ver `fixed_clock`).
+pytestmark = pytest.mark.usefixtures("fixed_clock")
+
 # Texto REAL extraído pelo pdfplumber do PDF da conta 1863.
 MOLDURA_CHROME = (
     "05/10/2026, 14:32 Usuário: 50.208.420/0001-36 - NF-e - Nota Fiscal Eletrônica de "
