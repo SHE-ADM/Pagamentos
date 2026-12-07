@@ -243,8 +243,8 @@ tipo(escopo): mensagem
 `email-reader`, `consulta`, `migrations`…).
 
 **Sem co-autoria do Claude (não regredir):** NÃO incluir `Co-Authored-By: Claude ...` na mensagem
-nem rodapé de assistente no corpo do PR — pedido explícito do usuário, que sobrepõe a instrução
-padrão do harness.
+nem rodapé de assistente no corpo do PR — pedido do usuário, acima do harness e do lembrete que ele
+reinjeta. O trailer cria a entrada em Contributors; o histórico foi limpo em 2026-12-07.
 
 > 🔴 **NENHUMA operação de escrita em git roda sem pedido EXPLÍCITO na mensagem ATUAL** — `commit`,
 > `push`, `gh pr create`, `gh pr merge`, `merge`, `rebase`, `reset --hard`. **Autorização é por
