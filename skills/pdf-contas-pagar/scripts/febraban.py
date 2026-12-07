@@ -68,6 +68,10 @@ def _normalize_barcode_format(raw):
         # reais: 35/35 dos barcodes de 48 digitos gravados comecam por '8'.
         return digits if digits.startswith("8") else None
     if len(digits) == 47:
+        # Linha de ARRECADACAO (48) com um digito a menos: '8' + id_valor 6-9 na 3a posicao. A
+        # conversao bancaria abaixo a embaralharia num "boleto" de 44 inventado.
+        if digits[0] == "8" and digits[2] in _ARRECADACAO_ID_VALOR:
+            return None
         # Estrutura linha digitavel: banco(3)+moeda(1)+cl1(5)+dv1+cl2(10)+dv2+cl3(10)+dv3+dg(1)+venc(4)+valor(10)
         return (
             digits[0:4]   +   # banco + moeda
@@ -112,6 +116,33 @@ def barcode_dv_refuted(barcode) -> bool:
     return (1 if dv in (0, 10, 11) else dv) != int(digits[4])
 
 
+# Campos da linha digitavel de 47: (inicio, fim) do conteudo; o DV modulo 10 vem logo depois.
+_LINE_FIELDS = ((0, 9), (10, 20), (21, 31))
+
+
+def _field_check_digit(field: str) -> int:
+    """DV modulo 10 de um campo da linha digitavel: pesos 2,1 da direita, somando os algarismos."""
+    total = sum(sum(divmod(int(ch) * (2 - i % 2), 10)) for i, ch in enumerate(reversed(field)))
+    return (10 - total % 10) % 10
+
+
+def barcode_from_printed_line(raw) -> "str | None":
+    """Codigo de 44 a partir da linha digitavel bancaria de 47 COMPLETAMENTE conferida, ou None.
+
+    Prova exigida de quem ADOTA um codigo relido no lugar de um descartado: 47 digitos, os TRES
+    DVs de campo (cobrem o campo livre, que o DV geral so cobre em conjunto) e o DV geral.
+    Nunca aceita a forma de 44: ali a conversao do modelo nao deixa o que conferir. Funcao pura."""
+    d = re.sub(r"\D", "", str(raw or ""))
+    if len(d) != 47:
+        return None
+    if any(_field_check_digit(d[a:b]) != int(d[b]) for a, b in _LINE_FIELDS):
+        return None
+    code = _normalize_barcode_format(d)
+    if code is None or not is_boleto_barcode(code) or barcode_dv_refuted(code):
+        return None
+    return code
+
+
 # ── Arrecadacao (guia de tributo / concessionaria) ────────────────────────────
 # Layout do CODIGO DE BARRAS de arrecadacao (44 digitos, sem os DVs de bloco):
 #     produto(1)='8' segmento(1) id_valor(1) DV_geral(1) valor(11) empresa(4) campo_livre(25)
@@ -125,6 +156,7 @@ def barcode_dv_refuted(barcode) -> bool:
 # Tratar 7/9 como valor gravaria um numero enorme e arbitrario como se fosse R$.
 _ARRECADACAO_VALOR_EFETIVO = ("6", "8")
 _ARRECADACAO_MOD11 = ("8", "9")
+_ARRECADACAO_ID_VALOR = ("6", "7", "8", "9")
 
 
 def arrecadacao_44(barcode) -> "str | None":
@@ -256,6 +288,48 @@ def arrecadacao_value_refuted(barcode, amount) -> bool:
     if doc_amount <= 0:
         return False                    # documento sem valor: o barcode e a unica fonte
     return bc_amount / doc_amount >= _ARRECADACAO_OCR_SHIFT_RATIO
+
+
+# ── Guia municipal de Sao Paulo (DAMSP) ──────────────────────────────────────
+# Convenio 5701 (segmento 1 = prefeitura): o campo livre COMECA pela validade da guia em AAMMDD.
+# Regra OBSERVADA no acervo (ISS e IPTU, 5 guias conferidas contra o vencimento), nao de manual:
+# por isso os gates sao os mais estritos disponiveis.
+_DAMSP_SEGMENT = "1"
+_DAMSP_COMPANY = "5701"
+
+
+def damsp_due_date(barcode, amount, ref_date=None) -> "str | None":
+    """Vencimento ('YYYY-MM-DD') codificado na linha digitavel de uma guia DAMSP, ou None.
+
+    Exige TUDO: linha de 48 com os quatro DVs de bloco e o geral (a forma de 44 so tem o DV
+    geral, que deixa ~1 em 11 leituras embaralhadas passar); segmento e convenio de Sao Paulo;
+    valor embutido == `amount`; data valida a no maximo `_FATOR_MAX_DELTA_DAYS` de `ref_date`
+    (default hoje). Existe porque a arrecadacao nao tem fator FEBRABAN e o modelo inverte
+    dia/mes da data impressa (conta 2941: 10/12 gravado como 12/10). Funcao pura."""
+    if len(re.sub(r"\D", "", str(barcode or ""))) != 48:
+        return None
+    if not arrecadacao_line_is_consistent(barcode):
+        return None
+    code = arrecadacao_44(barcode)
+    if code[1] != _DAMSP_SEGMENT or code[15:19] != _DAMSP_COMPANY:
+        return None
+    value = amount_from_arrecadacao(barcode)
+    try:
+        if value is None or abs(float(amount) - value) > 0.01:
+            return None
+        due = datetime.strptime("20" + code[19:25], "%Y%m%d").date()
+    except (TypeError, ValueError):
+        return None
+    ref = _coerce_date(ref_date) or datetime.now(timezone.utc).date()
+    return due.isoformat() if abs((due - ref).days) <= _FATOR_MAX_DELTA_DAYS else None
+
+
+DAMSP_DUE_NOTE_PREFIX = "Vencimento definido pelo código de barras da guia de São Paulo"
+
+
+def damsp_due_date_note(read_due, code_due) -> str:
+    """Nota da troca feita por `damsp_due_date` — redacao unica para extrator e gravacao."""
+    return f"{DAMSP_DUE_NOTE_PREFIX}: {read_due or '—'} → {code_due}"
 
 
 # Distancia maxima entre os 4 primeiros campos e o bloco fator+valor numa linha quebrada.
@@ -631,6 +705,10 @@ DUE_DATE_NOTE_PREFIXES = (
     "Vencimento IMPRESSO mantido",                            # redacao anterior, ainda no acervo
     "Vencimento corrigido pelo código de barras",
     "Vencimento corrigido pelo codigo de barras",             # grafia sem acento, ainda no acervo
+    "Vencimento definido pelo código de barras da guia de São Paulo",   # DAMSP_DUE_NOTE_PREFIX
+    "Dia e mês corrigidos pela releitura dedicada da data",   # extract_pdf.DUE_DATE_SWAP_NOTE_PREFIX
+    "Releitura da data leu",                                  # extract_pdf.DUE_DATE_DIVERGES_NOTE_PREFIX
+    "Vencimento sem confirmação",                             # extract_pdf.DUE_DATE_UNCONFIRMED_NOTE
 )
 
 
