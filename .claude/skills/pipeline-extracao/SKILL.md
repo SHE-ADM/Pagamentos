@@ -231,7 +231,11 @@ DAMSP impressa pelo navegador: vencimento 10/12 gravado como 12/10, e a linha de
 - **Linha com tamanho inválido (40–56 dígitos, visual) não some em silêncio:** arrecadação leva a
   marca de descarte e aciona a releitura dedicada do código; bancária só ganha nota. Arrecadação de
   47 (`8` + id_valor 6–9) não é mais convertida em boleto.
-- Testes: `tests/test_damsp_due_date.py`. O `conftest.py` neutraliza as duas releituras na suíte.
+- **Documento fiscal sem código não paga a releitura da data** (`_due_date_needs_check`): NF-e,
+  NFS-e e CT-e puras são puladas e a data delas nunca vira conta. Com código (combinada a boleto)
+  a conferência continua.
+- Testes: `tests/test_damsp_due_date.py`. O `conftest.py` neutraliza as duas releituras na suíte
+  e oferece o relógio fixo `fixed_clock`.
 
 ## Código bancário perdido na leitura visual (conta 3022, 04/12/2026)
 

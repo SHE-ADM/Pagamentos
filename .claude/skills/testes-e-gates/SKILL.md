@@ -103,8 +103,16 @@ sem a keyword derruba 46 casos — `test_honorarios_citation.py` é o modelo de 
 dedicada da data (`_try_due_date_vision`) e a dos boletos (`_try_bank_slips_vision`) rodam em
 registro visual, e o `.env` local tem a chave: sem o fixture autouse, testes alheios chamariam a
 API. Quem as exercita guarda a função real na importação e aplica o próprio `mock.patch.object`
-(`test_damsp_due_date.py`, `test_bank_line_recovery.py`). ⚠️ O fixture só alcança o extrator já
-importado quando ele roda: importe-o no topo do arquivo de teste, não dentro do caso.
+(`test_damsp_due_date.py`, `test_bank_line_recovery.py`). O fixture IMPORTA o extrator, então vale
+também para teste que o importa só dentro do caso (sonda em processo isolado: vermelha com o
+`conftest` antigo).
+
+🔴 **Teste com oráculo de data fixa fixa também o RELÓGIO** (`fixed_clock`, opt-in no
+`conftest.py`, `pytestmark = pytest.mark.usefixtures("fixed_clock")`). O fator só vale a ≤ 730
+dias da referência e a data presumida é o dia da extração: com o relógio adiantado, **6 casos** de
+guia de SP quebravam entre jun/2028 e jun/2029, sem mudança de código. Como medir: plugin
+descartável que troca `datetime` em `extract_pdf`/`febraban`/`read_emails` e roda os arquivos em
+2027, 2029 e 2031 — o `freezegun` não está instalado.
 
 🔴 **Call site com VÁRIOS argumentos: um teste por argumento.** O teste da janela `SINCE` executava
 `run_reader`, mas o cenário só variava a pendência: trocar `ctrl.latest_received_at()` por `None`
