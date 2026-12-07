@@ -26,6 +26,11 @@ import extract_pdf as E    # noqa: E402
 import febraban as F       # noqa: E402
 import read_emails as R    # noqa: E402
 
+import pytest              # noqa: E402
+
+# Oráculos de 2026: o "hoje" da máquina não pode entrar na conta (ver `fixed_clock`).
+pytestmark = pytest.mark.usefixtures("fixed_clock")
+
 # Referência à função REAL: o conftest a neutraliza durante cada teste.
 _RELEITURA_DATA = E._try_due_date_vision
 
@@ -244,6 +249,27 @@ class ReleituraDaDataTest(unittest.TestCase):
                   "issue_date": "2026-07-01"}
         with mock.patch.object(E, "authoritative_barcode_due_date", return_value="2026-07-08"):
             self.assertFalse(E._due_date_needs_check(boleto, None))
+
+    def test_documento_fiscal_puro_nao_paga_a_releitura(self):
+        """NF-e/NFS-e/CT-e sem código é PULADA: a data dela nunca vira conta. Com código
+        (combinada com boleto) a conferência continua valendo."""
+        base = {"extraction_source": "pdf_vision", "due_date": INVERTIDA, "amount": VALOR}
+        for tipo in ("nfe", "nfse", "cte"):
+            with self.subTest(tipo=tipo):
+                self.assertFalse(E._due_date_needs_check({**base, "document_type": tipo}, None))
+                com_codigo = {**base, "document_type": tipo, "barcode": "23792152400000502400289090000010602503122940"}
+                self.assertTrue(E._due_date_needs_check(com_codigo, None))
+        self.assertTrue(E._due_date_needs_check({**base, "document_type": "boleto"}, None))
+
+    def test_documento_fiscal_com_pix_continua_conferindo(self):
+        """NFS-e escaneada com PIX copia e cola é cobrança (o prompt a classifica como boleto):
+        sem código de barras, mas com instrumento pagável, a data ainda vira conta."""
+        base = {"extraction_source": "pdf_vision", "due_date": INVERTIDA, "amount": VALOR,
+                "document_type": "nfse"}
+        for forma in ("boleto", "pix"):
+            with self.subTest(forma=forma):
+                self.assertTrue(E._due_date_needs_check({**base, "payment_method": forma}, None))
+        self.assertFalse(E._due_date_needs_check({**base, "payment_method": "outro"}, None))
 
     def test_funcao_real_so_aceita_a_transcricao_br(self):
         for resposta, esperado in (("10/12/2026", VENCIMENTO), ("2026-12-10", None),

@@ -1,5 +1,19 @@
 # Histórico de deploys
 
+## 2026-12-07 — Veto por boleto sem linha e gate de documento fiscal
+
+`extract_pdf.py` + manifesto, copiados pelo usuário em **duas rodadas** no mesmo dia (a 2ª depois
+dos opcionais do review). ⏳ Uma 3ª cópia (o gate fiscal passou a respeitar PIX/boleto, por achado
+da revisão do PR) **ainda não foi feita**. `check_deploy_parity.py` 34/34 nas duas. `febraban.py` não mudou desde
+2026-12-04 (`5fac9ffaea74`). Sem dependência nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** a linha relida não é adotada quando outro boleto de mesmo valor está ilegível
+e sem a mesma data; documento fiscal sem código deixou de pagar a releitura da data.
+**Origem:** revisão automática do PR e opcionais do review max de 2026-12-04.
+**SHA-256 conferido** na produção contra o DEV: `a946b40baf98` e, depois, `5391108137ac` (manifesto,
+que cobre o `extract_pdf.py`).
+**Não conferido:** nenhum lote real processado pela releitura desde as cópias.
+
 ## 2026-12-04 (2º) — Código bancário perdido em lote escaneado
 
 `febraban.py` + `extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34.
