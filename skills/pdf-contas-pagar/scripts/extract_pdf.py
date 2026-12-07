@@ -2427,8 +2427,10 @@ def _due_date_needs_check(rec: dict, doc_text) -> bool:
     """So vale pagar a releitura quando a data visual e ambigua e NADA deterministico a confirma."""
     if rec.get("extraction_source") not in VISION_SOURCES or not rec.get("amount"):
         return False                                   # sem valor nao vira conta
-    if rec.get("document_type") in _NOTE_DOC_TYPES and not rec.get("barcode"):
+    if (rec.get("document_type") in _NOTE_DOC_TYPES and not rec.get("barcode")
+            and rec.get("payment_method") not in ("boleto", "pix")):
         return False             # NF-e/NFS-e/CT-e pura e pulada: a data nao vira conta
+        # (com PIX copia e cola o prompt classifica como 'boleto': ha instrumento pagavel)
     due = str(rec.get("due_date") or "")[:10]
     if _swap_day_month(due) is None:
         return False

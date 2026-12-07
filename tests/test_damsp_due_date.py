@@ -261,6 +261,16 @@ class ReleituraDaDataTest(unittest.TestCase):
                 self.assertTrue(E._due_date_needs_check(com_codigo, None))
         self.assertTrue(E._due_date_needs_check({**base, "document_type": "boleto"}, None))
 
+    def test_documento_fiscal_com_pix_continua_conferindo(self):
+        """NFS-e escaneada com PIX copia e cola é cobrança (o prompt a classifica como boleto):
+        sem código de barras, mas com instrumento pagável, a data ainda vira conta."""
+        base = {"extraction_source": "pdf_vision", "due_date": INVERTIDA, "amount": VALOR,
+                "document_type": "nfse"}
+        for forma in ("boleto", "pix"):
+            with self.subTest(forma=forma):
+                self.assertTrue(E._due_date_needs_check({**base, "payment_method": forma}, None))
+        self.assertFalse(E._due_date_needs_check({**base, "payment_method": "outro"}, None))
+
     def test_funcao_real_so_aceita_a_transcricao_br(self):
         for resposta, esperado in (("10/12/2026", VENCIMENTO), ("2026-12-10", None),
                                    ("null", None), ("vence 10/12/2026", None)):
