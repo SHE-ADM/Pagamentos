@@ -2612,3 +2612,48 @@ roda em documento cujo código nunca foi lido e cuja data não é ambígua. A co
 no banco em 2026-12-04, e os códigos das 21 recuperáveis foram gravados na mesma data, sem alterar
 vencimento nem situação.
 
+### Camada de texto cifrada — conta 3261 (2026-12-16)
+
+**Sintoma:** boleto Sicoob do Sindicato dos Condutores (R$ 445,45, vencimento **17/12/2026**) gravado
+como "CARCAS PROPRIAS", R$ 332,70, emissão 13/02/2025 e vencimento **14/02/2025**, com confiança
+alta, sem nenhuma observação e com um fornecedor novo criado. O código de barras estava certo.
+
+**Causa:** fontes em subset sem a tabela `ToUnicode` (PDF gerado pelo Doro PDF Writer). O pdfplumber
+devolveu ~2.900 caracteres de cifra, o que passa o limiar de texto e não é espelhamento, e o modelo
+de texto preencheu os campos a partir dela. O código veio da releitura visual dedicada; como o
+valor embutido divergia do inventado, o gate de valor impediu o fator de corrigir o vencimento.
+
+**Não era regressão:** as contas 286, 287 e 288 (30/06/2026) vieram de PDFs com fonte de símbolos
+(área de uso privado) e foram gravadas as três com vencimento 30/06, contra 03/07, 13/07 e 23/07
+dos códigos de DV íntegro. O boleto anterior do mesmo sindicato (2758) não tinha texto nenhum, foi
+direto ao Vision e saiu certo: o que decide é haver camada de texto, não o emissor.
+
+**Medições** (anexos de 1.586 contas `pdf_text`, somente leitura):
+
+- Página longa sem nenhum termo de documento financeiro: por documento, 5 disparos em 1.513, os 5
+  cifrados e nenhum outro. Por página, além deles, um PDF **misto** (página 2 cifrada) e um rodapé
+  legítimo de 80 caracteres — origem do piso de 400.
+- Ausência de data **não serve** de sinal: a cifra da 3261 produzia duas datas acidentais.
+- Valor não impresso no texto dos anexos: 9 de 1.548 contas — a segunda defesa é barata.
+- Conferido com a API real e sem gravar: o PDF da 3261, o misto e o da 1272 saíram corretos; a
+  segunda defesa, isolada (resposta inventada injetada, detector desligado), devolveu 445,45 e
+  17/12/2026.
+
+**Releitura do valor — o que o review max pegou (mesma data):** a 1ª versão aceitava como ancorada
+qualquer leitura visual cujo valor aparecesse no texto. Três regressões, reproduzidas contra o
+código anterior: valor **zero** ancorado por "Desconto 0,00" (a conta deixava de nascer, linha
+`sem_valor`); uma **dedução impressa** vencendo o código de DV íntegro (conta de R$ 12,34 num
+boleto de R$ 445,45, sem código de barras); e guia **federal** com boleto de banco perdendo o
+código que a retém (a `guia_suspeita` virava conta). Hoje o zero nunca ancora, o código íntegro
+precisa ser confirmado por algum registro visual e a guia federal (ou `tributo`) com boleto de banco
+não passa pela releitura. O registro substituto também perdia o Beneficiário Final e o Nº do
+Documento impressos. As três ficaram em produção entre as duas cópias de 16/12/2026.
+
+**Limites:** texto em que só campos secundários estão cifrados (fornecedor ou data, com o valor
+legível ou confirmado pelo código) não é detectado. Num carnê (≥ 2 boletos legíveis) a página
+cifrada é lida à parte pelo Vision, sem o resto do documento: se for o resumo do carnê e não um
+boleto, pode virar conta, e por isso leva `UNREADABLE_PAGE_NOTE`; se a leitura falhar, as legíveis
+seguem e a falha aparece em `/erros` como extração parcial. Com menos de 2 legíveis o documento vai
+inteiro ao Vision e fica sujeito aos limites dele. Em boleto de 13º o Vision devolve a
+competência como `2026-13`: a coluna aceita e `competence_month` fica nula (migration 112); na 3261
+foi gravado `2026-12`. As contas 286-288, já pagas, não foram alteradas.

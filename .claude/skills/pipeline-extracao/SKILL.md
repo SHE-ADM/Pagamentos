@@ -58,6 +58,9 @@ A guia federal só se recolhe por arrecadação ou PIX; com linha de banco é fo
   sem código; `retry_extraction`, `reprocess_link_emails` e `reprocess_body_emails` mantêm `falha`.
 - 🔴 **O extrator conserva o código mesmo com DV refutado** (`barcode_self_refuted` e
   `_discard_dv_refuted_barcode`): apagado, o documento nasceria conta.
+- 🔴 **Nem a releitura do valor não ancorado o apaga:** guia federal ou `tributo` (o assunto ainda
+  pode torná-la federal) com boleto de banco não vai ao Vision (`_may_be_held_as_fake_guide`). A 1ª
+  versão trocava o registro por um visual sem código, e a guia virava conta (review, 16/12/2026).
 - **Quem decide o tipo no anexo é o próprio documento:** um `boleto` reclassificado como DAS só pelo
   assunto não é retido (`_UNDECIDED_DOC_TYPES` deixa o assunto decidir só sobre vazio/outro/tributo).
   No corpo, citar honorários ou mensalidade libera (`_FEE_SLIP_HINT_RE`).
@@ -208,6 +211,28 @@ bancário fica fora (o fator já dá a data). Vision sem data lida ⇒ mantém o
 🔴 **A marca de presunção sai quando a data é LIDA** (`_drop_absent_due_date_note`) — nos três
 pontos que trocam a data presumida: fator, rótulo "Vencimento" e data-limite da guia.
 Testes: `tests/test_browser_print_guia.py`. Detalhe: `docs/knowledge/pipeline-extracao.md`.
+
+## PDF com camada de texto cifrada (conta 3261, 16/12/2026)
+
+Fonte em subset sem `ToUnicode`: o PDF renderiza perfeito e o pdfplumber devolve milhares de
+caracteres de cifra ou da área de uso privado. O modelo de texto **inventou** fornecedor, valor
+(R$ 332,70 por 445,45) e vencimento (14/02/2025 por 17/12/2026), com confiança alta e sem nota.
+Não era regressão: as contas 286-288, de junho, vieram do mesmo defeito.
+
+- 🔴 **Página com ≥ 400 caracteres e nenhum termo de `_LEGIBLE_TEXT_TERMS` nunca vai ao modelo de
+  texto** (`unreadable_text_pages`, em `process_pdf`). Por página, porque há PDF misto. Com ≥ 2
+  pagáveis **legíveis** o split roda como sempre e cada cifrada entra **isolada no Vision, no FIM**
+  (o `#N` é posicional), com `UNREADABLE_PAGE_NOTE`; com menos, o PDF inteiro vai ao Vision sem
+  `doc_text`. Medido em 1.513 PDFs: disparou nos 5 cifrados e em nenhum outro.
+- 🔴 **Valor que não está impresso no texto nem confere com o código de DV íntegro é relido no
+  Vision** (`_amount_unanchored` / `_resolve_unanchored_amount`; 9 de 1.548 contas). Mesmo valor
+  mantém o texto. A leitura visual só substitui o registro se `_vision_reading_anchored` aceitar:
+  todos os valores ancorados no texto ou num código, 🔴 **nenhum zero** ("Desconto 0,00" ancoraria
+  qualquer coisa) e 🔴 **código bancário de DV íntegro confirmado** por algum registro (senão uma
+  dedução impressa venceria o código). No resto fica o registro com `UNANCHORED_WARNING_NOTE`. O
+  substituto mantém o Beneficiário Final e o Nº do Documento impressos. API fora adia o e-mail.
+- **Não usar ausência de data como sinal:** a cifra da 3261 produzia duas datas acidentais.
+- Testes: `tests/test_unreadable_text_layer.py`.
 
 ## Data visual com dia e mês trocados (conta 2941, 03/12/2026)
 

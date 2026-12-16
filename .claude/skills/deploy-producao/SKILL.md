@@ -45,6 +45,10 @@ ele"), o verificador vai acusá-lo **para sempre** depois de uma cópia que a do
 `scripts/` (na raiz) **não** é território de deploy: fica fora dos `DEPLOY_GLOBS`. São scripts
 manuais de manutenção, rodados do dev.
 
+⚠️ **Em mudança do pipeline, o review vem antes da instrução de cópia.** Em 16/12/2026 o review max
+rodou depois da 1ª cópia e achou três regressões que já estavam em produção; foi preciso uma 2ª
+cópia no mesmo dia ([historico-deploys.md](../../../docs/deploy/historico-deploys.md)).
+
 ## Passo 2 — Regravar o manifesto (no DEV, antes de instruir)
 
 ```bash

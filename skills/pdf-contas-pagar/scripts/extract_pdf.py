@@ -1358,6 +1358,51 @@ def is_mirrored_text(text: str) -> bool:
     return False
 
 
+# --- Camada de texto ILEGÍVEL (fonte sem ToUnicode) ---
+# Termos de documento financeiro, sem acento e sem espaço. Basta UM para a página ser legível.
+_LEGIBLE_TEXT_TERMS = ("vencimento", "valor", "pagamento", "documento", "cnpj", "total", "banco",
+                       "boleto", "fatura", "nota", "data", "pagador", "beneficiario", "recibo",
+                       "cpf", "servico")
+# Abaixo disto a página não é julgada: rodapé curto e legítimo pode não trazer termo nenhum.
+_UNREADABLE_MIN_PAGE_CHARS = 400
+# Nota da coluna "Observações" de /consulta: o modelo leu a página sem o resto do documento.
+UNREADABLE_PAGE_NOTE = ("Página do PDF com texto ilegível, lida à parte pela leitura visual: "
+                        "confira o papel")
+
+
+def is_unreadable_page_text(text) -> bool:
+    """True quando a página tem texto de sobra e NENHUM termo de documento financeiro.
+
+    Fonte em subset sem ToUnicode: o PDF renderiza perfeito, mas o pdfplumber devolve milhares de
+    caracteres de cifra (ou da área de uso privado). Passa pelo limiar de texto e pelo detector
+    de espelhamento, e o modelo de texto INVENTA fornecedor, valor e datas a partir dela — com
+    confiança alta (conta 3261: R$ 332,70 em 14/02/2025 num boleto de R$ 445,45 de 17/12/2026).
+
+    Medido em 1.513 PDFs de contas `pdf_text`: por documento disparou nos 5 cifrados e em nenhum
+    outro. Falso positivo custa uma leitura visual (num carnê, um registro sem valor em /erros);
+    a falha dessa leitura também fica em /erros, nunca some."""
+    if content_text_len(text) < _UNREADABLE_MIN_PAGE_CHARS:
+        return False
+    folded = re.sub(r"\s+", "", _ns(str(text)))
+    return not any(term in folded for term in _LEGIBLE_TEXT_TERMS)
+
+
+def unreadable_text_pages(pdf_path) -> "list[int]":
+    """Índices 0-based das páginas com camada de texto ilegível.
+
+    🔴 Por PÁGINA: há PDF misto (boleto cifrado depois de uma página legível), e no texto
+    concatenado os termos da página boa esconderiam a cifrada.
+    Falha ao abrir devolve []: o caminho de sempre segue e reporta o erro do arquivo."""
+    try:
+        with pdfplumber.open(str(pdf_path)) as pdf:
+            return [i for i, p in enumerate(pdf.pages)
+                    if is_unreadable_page_text(p.extract_text() or "")]
+    except Exception:
+        log.warning(f"  unreadable_text_pages: falha ao ler texto de {Path(pdf_path).name} "
+                    f"— seguindo sem o detector", exc_info=True)
+        return []
+
+
 # --- Extração via pdfplumber ---
 def extract_with_pdfplumber(pdf_path):
     full_text = ""
@@ -2223,16 +2268,32 @@ def process_pdf(pdf_path, force_vision=False, pdf_passwords=None):
                 log.warning(f"  ✗ {pdf_path.name}: protegido por senha — nenhuma senha candidata abriu")
                 return [_failure_record(pdf_path, "PDF protegido por senha — nenhuma senha candidata (CNPJ) abriu")]
 
-        payable_pages = _payable_pages(work)
+        # 🔴 Página CIFRADA (fonte sem ToUnicode) nunca é lida pelo texto, e não tem linha
+        # digitável legível: `_payable_pages` não a conta, e o split por si só a deixaria de fora.
+        unreadable = [] if force_vision else unreadable_text_pages(work)
+        payable_pages = [i for i in _payable_pages(work) if i not in unreadable]
         if len(payable_pages) >= 2:
-            log.info(f"  → {len(payable_pages)} pagáveis no PDF — um registro por página")
+            # O split continua decidido pelas páginas LEGÍVEIS. Cada cifrada entra como página
+            # a mais, lida ISOLADA pelo Vision: o documento inteiro numa leitura só fazia o carnê
+            # depender de uma resposta que pode truncar (12 boletos legíveis → 0 contas).
+            # 🔴 As cifradas vão ao FIM: o sufixo #N do gmail_message_id é posicional, e antes
+            # elas não geravam registro — no fim, as legíveis já gravadas mantêm o id.
+            pages = ([(i, force_vision) for i in payable_pages]
+                     + [(i, True) for i in unreadable])
+            log.info(f"  → {len(payable_pages)} pagáveis no PDF"
+                     + (f" + {len(unreadable)} página(s) de texto ilegível ao Vision"
+                        if unreadable else "")
+                     + " — um registro por página")
             recs = []
-            for idx in payable_pages:
+            for idx, page_vision in pages:
                 page_pdf = _write_single_page(work, idx)
                 tmps.append(page_pdf)
-                page_recs = _extract_records(page_pdf, force_vision=force_vision)
+                page_recs = _extract_records(page_pdf, force_vision=page_vision)
                 for rec in page_recs:
                     rec["source_file"] = pdf_path.name  # preserva o nome do arquivo original
+                    if idx in unreadable and rec.get("extraction_source") in VISION_SOURCES:
+                        # Lida sem o resto do documento: pode ser o resumo do carnê, não um boleto.
+                        _append_note_once(rec, UNREADABLE_PAGE_NOTE)
                 recs.extend(page_recs)
                 if any(r.get("extraction_source") == "erro_api" for r in page_recs):
                     break  # circuit breaker: não gasta chamadas nos demais pagáveis
@@ -2240,8 +2301,12 @@ def process_pdf(pdf_path, force_vision=False, pdf_passwords=None):
 
         # Documento único OU carnê ESCANEADO: sem texto, `_payable_pages` devolve 0 e
         # o PDF inteiro vai numa leitura só — o modelo responde um array e cada
-        # pagável vira um registro aqui.
-        recs = _extract_records(work, force_vision=force_vision)
+        # pagável vira um registro aqui. Com página cifrada e menos de 2 pagáveis legíveis, o
+        # documento inteiro vai ao Vision sem `doc_text` — a cifra não é fonte (conta 3261).
+        if unreadable:
+            log.info(f"  → {pdf_path.name}: camada de texto ilegível (fonte sem ToUnicode) "
+                     f"— documento inteiro ao Vision")
+        recs = _extract_records(work, force_vision=force_vision or bool(unreadable))
         for rec in recs:
             rec["source_file"] = pdf_path.name
         return recs
@@ -2514,6 +2579,43 @@ def _finish_vision_records(pdf_path, recs: list, doc_text=None) -> None:
 _TIER2_AMOUNT = "valor"
 _TIER2_DUE_DATE = "vencimento"
 
+# Notas da coluna "Observações" de /consulta.
+UNANCHORED_WARNING_NOTE = ("Valor não está impresso no texto do PDF e não foi confirmado pelo "
+                           "código de barras nem pela leitura visual: confira o papel antes de pagar")
+UNANCHORED_REPLACED_NOTE = ("Texto do PDF não trazia o valor lido; dados obtidos pela leitura "
+                            "visual do documento: confira o papel")
+
+
+def amount_printed_in_text(amount, text) -> bool:
+    """O valor está IMPRESSO no texto, em alguma grafia usual?
+
+    Aceita milhar com ponto, vírgula, espaço ou nada; decimal com vírgula ou ponto; valor cheio
+    sem centavos só depois de "R$"; e o texto invertido (página espelhada)."""
+    value = _to_decimal(amount)
+    if value is None or not text:
+        return False
+    whole, dec = f"{abs(value):.2f}".split(".")
+    body = r"[.,\s]*".join(whole)
+    patterns = [rf"(?<![\d.,]){body}\s*[.,]\s*{dec[0]}\s*{dec[1]}"]
+    if dec == "00":
+        patterns.append(rf"R\$\s*{body}(?!\d)")
+    both = f"{text}\n{str(text)[::-1]}"
+    return any(re.search(p, both) for p in patterns)
+
+
+def _barcode_confirms_amount(code, amount) -> bool:
+    """O valor embutido num codigo de pagamento de DV integro e o `amount`?"""
+    value = _to_decimal(amount)
+    if not code or value is None:
+        return False
+    if arrecadacao_44(code) is not None:
+        embedded = amount_from_arrecadacao(code)        # None se o DV geral refuta
+    elif barcode_dv_refuted(code):
+        return False
+    else:
+        embedded = amount_from_barcode(code)
+    return embedded is not None and abs(embedded - value) <= 0.01
+
 
 def _text_read_incomplete(rec: dict, doc_text=None) -> "str | None":
     """O que a leitura de TEXTO deixou de trazer, e que so o Vision pode ler? None = nada.
@@ -2530,7 +2632,8 @@ def _text_read_incomplete(rec: dict, doc_text=None) -> "str | None":
 
     Guia de TRIBUTO sem codigo nenhum entra na mesma regra (FGTS Digital, conta 2034): a guia e uma
     IMAGEM na pagina 1 e o texto das demais paginas e o relatorio de detalhe, sem vencimento nem
-    favorecido. Sem barcode nao ha fator nem codigo de arrecadacao que de a data — so o papel."""
+    favorecido. Sem barcode nao ha fator nem codigo de arrecadacao que de a data — so o papel.
+"""
     if not rec.get("amount"):
         return _TIER2_AMOUNT
     barcode = rec.get("barcode")
@@ -2541,6 +2644,17 @@ def _text_read_incomplete(rec: dict, doc_text=None) -> "str | None":
             and extract_payment_deadline_from_text(doc_text) is None):
         return _TIER2_DUE_DATE
     return None
+
+
+def _amount_unanchored(rec: dict, doc_text) -> bool:
+    """O modelo devolveu um valor que nao esta impresso no texto e que o codigo nao confirma?
+
+    Entao ele nao foi lido dali. E a rede do texto PARCIALMENTE cifrado (rotulos legiveis, campos
+    em fonte sem ToUnicode), que o detector de pagina nao ve. Medido: 9 de 1.548 contas de texto."""
+    amount = rec.get("amount")
+    return bool(amount and doc_text
+                and not amount_printed_in_text(amount, doc_text)
+                and not _barcode_confirms_amount(rec.get("barcode"), amount))
 
 
 def _vision_recovers(motivo: str, vrecs: list) -> bool:
@@ -2806,6 +2920,99 @@ def _recover_arrecadacao_barcode(pdf_path, recs: list) -> bool:
     return False
 
 
+def _adopt_bank_barcode(vrec: dict, candidate) -> None:
+    """Codigo bancario ja lido por outra via, no registro Vision que ficou SEM codigo.
+
+    So com DV integro e valor embutido == valor que o Vision leu. E a 1a impressao da dedup e a
+    fonte do vencimento."""
+    if (vrec.get("barcode") or not candidate or arrecadacao_44(candidate) is not None
+            or not _barcode_confirms_amount(candidate, vrec.get("amount"))):
+        return
+    _undo_discarded_barcode_due_date(vrec)
+    _clear_presumed_due_date(vrec)
+    vrec["barcode"] = candidate
+    _drop_barcode_discard_note(vrec)
+    _drop_notes_starting(vrec, BANK_LENGTH_NOTE_PREFIX)
+    apply_boleto_barcode_override(vrec)
+    apply_barcode_due_date(vrec)
+    _settle_due_date_dependents(vrec)
+
+
+def _may_be_held_as_fake_guide(rec: dict) -> bool:
+    """O leitor retem, ou pode reter pelo ASSUNTO, este registro como guia federal falsa?
+
+    `tributo` conta como federal aqui: e o tipo que o assunto ainda pode reclassificar."""
+    doc_type = str(rec.get("document_type") or "").strip().lower()
+    probe = "darf" if doc_type == "tributo" else doc_type
+    return is_bank_slip_on_federal_guide(probe, rec.get("barcode"))
+
+
+def _vision_reading_anchored(vrecs: list, code, doc_text) -> bool:
+    """A leitura visual pode substituir o registro de texto cujo codigo e `code`?
+
+    🔴 Valor zero nunca ancora: "Desconto 0,00" esta impresso em quase todo boleto.
+    🔴 Codigo bancario de DV integro manda no valor: sem nenhum registro que o confirme, um numero
+    qualquer impresso no texto (uma deducao) substituiria a conta e levaria o codigo junto."""
+    if not vrecs or any((_to_decimal(v.get("amount")) or 0) <= 0 for v in vrecs):
+        return False
+    code_is_sound = (arrecadacao_44(code) is None and not barcode_dv_refuted(code)
+                     and amount_from_barcode(code) is not None)
+    if code_is_sound and not any(_barcode_confirms_amount(code, v.get("amount")) for v in vrecs):
+        return False
+    return all(
+        amount_printed_in_text(v.get("amount"), doc_text)
+        or _barcode_confirms_amount(v.get("barcode"), v.get("amount"))
+        or _barcode_confirms_amount(code, v.get("amount"))
+        for v in vrecs)
+
+
+def _resolve_unanchored_amount(pdf_path, recs: list, doc_text) -> list:
+    """2a leitura, visual, do registro de texto cujo valor nao esta no documento.
+
+    A leitura visual so substitui o registro quando `_vision_reading_anchored` aceita. Duas
+    leituras com o mesmo valor mantem o texto. Em qualquer outro desfecho o registro fica, com a
+    ressalva visivel. Erro de API propaga: o e-mail e adiado em vez de gravar o registro suspeito.
+
+    🔴 Guia federal com boleto de banco nem entra: o codigo e a prova que faz o leitor RETER o
+    documento, e um registro visual sem codigo o faria nascer conta."""
+    rec = recs[0]
+    code = rec.get("barcode")
+    if _may_be_held_as_fake_guide(rec):
+        log.info("  → guia com boleto de banco — sem releitura do valor, a decisão é do leitor")
+        _append_note_once(rec, UNANCHORED_WARNING_NOTE)
+        return recs
+    log.info(f"  → valor {rec.get('amount')} não está impresso no texto nem confere com o "
+             f"código de barras — conferindo pelo Vision")
+    try:
+        vraw, vsrc = extract_with_vision(pdf_path)
+        vrecs = build_records(pdf_path, vraw, vsrc)     # sem doc_text: o texto e o suspeito
+    except Exception as ve:
+        if _is_api_unavailable(ve):
+            raise
+        log.warning(f"  → Vision para conferir o valor falhou ({ve}) — mantendo o texto, com "
+                    f"ressalva", exc_info=True)
+        _append_note_once(rec, UNANCHORED_WARNING_NOTE)
+        return recs
+    if len(vrecs) == 1:
+        read, seen = _to_decimal(rec.get("amount")), _to_decimal(vrecs[0].get("amount"))
+        if read is not None and seen is not None and abs(read - seen) <= 0.01:
+            log.info("  → leitura visual confirmou o valor do texto")
+            return recs
+        _adopt_bank_barcode(vrecs[0], code)
+    if not _vision_reading_anchored(vrecs, code, doc_text):
+        log.warning("  → leitura visual não ancorou o valor — mantendo o texto, com ressalva")
+        _append_note_once(rec, UNANCHORED_WARNING_NOTE)
+        return recs
+    _finish_vision_records(pdf_path, vrecs)
+    if len(vrecs) == 1:
+        # O registro deixou de vir do texto, mas o que esta IMPRESSO nele continua vencendo.
+        apply_beneficiario_final(vrecs[0], doc_text)
+        apply_boleto_document_number(vrecs[0], doc_text)
+    for v in vrecs:
+        _append_note_once(v, UNANCHORED_REPLACED_NOTE)
+    return vrecs
+
+
 def _tier2_vision(pdf_path, recs: list, doc_text) -> list:
     """Tier 2: o registro UNICO de texto ficou sem o que so o Vision le — devolve os registros
     a gravar (os do Vision se recuperaram o que faltava; senao os de texto, intactos).
@@ -2813,6 +3020,8 @@ def _tier2_vision(pdf_path, recs: list, doc_text) -> list:
     Erro de API propaga (circuit breaker); qualquer outra falha mantem a extracao de texto."""
     motivo = _text_read_incomplete(recs[0], doc_text)
     if not motivo:
+        if _amount_unanchored(recs[0], doc_text):
+            return _resolve_unanchored_amount(pdf_path, recs, doc_text)
         return recs
     log.info(f"  → {motivo} ausente após texto/barcode — fallback Vision")
     try:

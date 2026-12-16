@@ -1,5 +1,39 @@
 # Histórico de deploys
 
+## 2026-12-16 (2º) — Correções do review max e página cifrada isolada no carnê
+
+`extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34. Sem dependência
+nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** a releitura visual do valor não ancorado deixa de aceitar valor zero, de
+vencer o código de barras de DV íntegro e de apagar o código que retém guia federal com boleto de
+banco; o registro que ela substitui mantém o Beneficiário Final e o Nº do Documento impressos. Num
+carnê com ≥ 2 boletos legíveis, a página cifrada é lida à parte pelo Vision, no fim da lista, em
+vez de levar o documento inteiro a uma leitura só. Achados em
+[docs/review/2026-12-16-Features-max.md](../review/2026-12-16-Features-max.md).
+**SHA-256 conferido** na produção contra o DEV: `f0915bae402e` `extract_pdf.py`, `1eafc0b74a58`
+manifesto.
+**Lição:** o review max rodou depois da 1ª cópia e achou três regressões que já estavam em produção
+(conta não criada, valor de uma dedução sem código de barras, guia federal suspeita virando conta).
+Em mudança do pipeline, o review vem antes da cópia.
+**Não conferido:** nenhum PDF cifrado real nem releitura de valor não ancorado em produção desde a
+cópia; contas e erros gravados entre as duas cópias não foram consultados no banco.
+
+## 2026-12-16 — PDF com camada de texto cifrada
+
+`extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34. Sem dependência
+nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** PDF com página de texto cifrado (fonte sem ToUnicode) vai inteiro ao Vision; e
+valor que não está impresso no texto nem confere com o código de barras é relido visualmente.
+**Origem:** conta 3261 (fornecedor, valor, emissão e vencimento inventados), corrigida no banco na
+mesma data. Caso e medições em [docs/knowledge/pipeline-extracao.md](../knowledge/pipeline-extracao.md).
+**SHA-256 conferido** na produção contra o DEV: `9060fe584853` `extract_pdf.py`, `4c9a48d18ef4`
+manifesto.
+**Lição:** 34/34 não diz qual versão está lá — sem cópia nenhuma, o manifesto antigo bate com o
+código antigo. O que confirma o deploy é o hash comparado com o do DEV.
+**Não conferido:** nenhum PDF cifrado real processado desde a cópia.
+
 ## 2026-12-07 — Veto por boleto sem linha e gate de documento fiscal
 
 `extract_pdf.py` + manifesto, copiados pelo usuário em **três rodadas** no mesmo dia (a 2ª depois
