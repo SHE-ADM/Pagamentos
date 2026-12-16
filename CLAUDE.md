@@ -707,7 +707,7 @@ mesmo PDF.
 
 🔴 **Guia FEDERAL (DAS/DARF/GPS) com boleto de banco é RETIDA** (`is_bank_slip_on_federal_guide`):
 sem conta, sem resolver fornecedor (a RPC gravaria o golpista no cadastro) e sem corpo/ALURA/lembrete;
-`guia_suspeita` em `/erros`, e-mail `falha`. O extrator **não descarta** esse código por DV (skill).
+`guia_suspeita` em `/erros`, e-mail `falha`. Nem o DV nem a releitura do valor **apagam** esse código (skill).
 
 🔴 **A guarda de VALOR preserva o 2º boleto escaneado** (valor distinto = outra dívida), **mas num
 CARNÊ o valor não discrimina nada** e ela sozinha apagava as parcelas: **6 boletos, R$ 150.552,00**.
@@ -917,9 +917,9 @@ da LEBIANCO: nome ou texto de QUALQUER anexo marca todas as contas do e-mail. �
   `image001.png` do rodapé como "Rua … | CEP … | (37) 3249-4200", nunca como "assinatura". O
   detector exige **≥2 sinais de contato E nenhum termo financeiro** — qualquer sinal de documento
   real **desqualifica** o descarte.
-- **Texto que não descreve o documento ⇒ Vision:** ESPELHADO (heurística **por LINHA**; PDF misto) e
-  🔴 **MOLDURA do navegador** (`content_text_len` — guia-imagem só com data/hora + URL dava vencimento
-  = data da extração, conta 1863). 🔴 Arrecadação PRESUMIDA **e sem data no texto** ⇒ Vision (tier 2b).
+- **Texto que não descreve o documento ⇒ Vision:** ESPELHADO (**por LINHA**), 🔴 **MOLDURA do navegador**
+  (1863) e 🔴 **CIFRADO** por fonte sem ToUnicode (**por PÁGINA**; no carnê, cada cifrada é lida à parte,
+  no FIM — 3261). 🔴 Também: valor **fora do texto e do código**, e arrecadação PRESUMIDA sem data (skill).
 - **Split multi-pagável é por INSTRUMENTO DE PAGAMENTO**, não por "é boleto": linha digitável
   **ou** arrecadação de 48 **ou** PIX EMV. Página de detalhamento não tem instrumento ⇒ não conta.
   O gate `>=2` preserva "1 pagável ⇒ 1 registro".

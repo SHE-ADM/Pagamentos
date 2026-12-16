@@ -52,6 +52,9 @@ aquilo** — não um número mágico, não uma chamada isolada, não uma contage
    o teste em `0 === 0`, verde para sempre.
 3. **Validação por mutante** — introduza o defeito de propósito e confirme o VERMELHO. Teste que
    não falha com o defeito instalado não é teste, é decoração.
+   ⚠️ **Duas guardas que recusam o mesmo caso escondem o mutante uma da outra.** O teste do "valor
+   zero nunca ancora" usava um boleto com código, que a guarda do código também recusava: desligar
+   a do zero passava verde. O caso precisa de uma entrada em que **só** a guarda testada age.
 4. **Guarda que procura AUSÊNCIA precisa ler CÓDIGO, não prosa.** Os scripts explicam em
    comentário justamente o que não devem fazer, então a guarda casaria a própria advertência. Use
    **`ast` + `tokenize`**, nunca regex: `re.sub(r"#[^\n]*", "")` corta a partir de um `#` **dentro
@@ -191,6 +194,15 @@ em elemento não-interativo** (`<div onClick>`) — a saída é pôr o handler n
 adicionar um `onKeyDown` inútil ao lado.
 
 **Backlog já triado — não reinvestigar do zero:** ver `progress.md` § "Triagem de backlog".
+
+🔴 **PR `BLOCKED` com todos os checks verdes = olhar o RULESET, não o código.** O ruleset "Merge
+exige SonarCloud" (id 22963090, na branch padrão) tem UMA regra: `required_status_checks` com
+`SonarCloud Code Analysis` + `Scan + cobertura`. Uma regra `code_scanning` (CodeQL) já o deixou
+`BLOCKED` para sempre: o CodeQL não está configurado no repositório (default setup
+`not-configured`, 0 análises), então nunca é satisfeita. Diagnóstico:
+`gh api repos/SHE-ADM/Pagamentos/rulesets/22963090` e `gh pr view <N> --json mergeStateStatus`.
+Ao mexer no ruleset, anote as regras ANTES e confira depois: o formulário reabre campos com valores
+padrão preenchidos. Force-push na `main` só passa com o ruleset desativado — decisão do dono.
 
 ## Refactor de função grande — o precedente que funcionou
 
