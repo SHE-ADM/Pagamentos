@@ -2966,6 +2966,32 @@ def _vision_reading_anchored(vrecs: list, code, doc_text) -> bool:
         for v in vrecs)
 
 
+def _restore_printed_due_date(vrec: dict, text_code, doc_text, model_item: dict) -> None:
+    """Vencimento IMPRESSO no substituto visual que o modelo devolveu sem data.
+
+    Sem isto entrava o fator (ou a data presumida) no lugar de um vencimento prorrogado que o
+    texto imprime. So a data sob o rotulo "Vencimento": a do modelo de texto e suspeita aqui.
+    Nao decide com data lida pelo Vision, codigo de outro titulo, guia (o rotulo e o vencimento
+    do tributo) nem datas diferentes sob o rotulo. O fator continua arbitrando."""
+    if _iso_date(model_item.get("due_date")) is not None:
+        return
+    if vrec.get("barcode") != text_code or _is_guide_due(vrec):
+        return
+    text = doc_text or ""
+    printed = extract_due_date_from_text(text)
+    if printed is None or len(set(_TEXT_DUE_RE.findall(text))) > 1:
+        return
+    _clear_presumed_due_date(vrec)
+    vrec["processing_notes"] = strip_due_date_notes(vrec.get("processing_notes"))
+    vrec["due_date"] = printed
+    apply_barcode_due_date(vrec)
+    if vrec["due_date"] == printed and (strip_due_date_notes(vrec.get("processing_notes"))
+                                        == vrec.get("processing_notes")):
+        _append_note_once(vrec, f"Vencimento gravado {printed} pelo texto impresso: a leitura "
+                                f"visual não trouxe a data")
+    _settle_due_date_dependents(vrec)
+
+
 def _resolve_unanchored_amount(pdf_path, recs: list, doc_text) -> list:
     """2a leitura, visual, do registro de texto cujo valor nao esta no documento.
 
@@ -3006,6 +3032,7 @@ def _resolve_unanchored_amount(pdf_path, recs: list, doc_text) -> list:
     _finish_vision_records(pdf_path, vrecs)
     if len(vrecs) == 1:
         # O registro deixou de vir do texto, mas o que esta IMPRESSO nele continua vencendo.
+        _restore_printed_due_date(vrecs[0], code, doc_text, _first_payload_item(vraw))
         apply_beneficiario_final(vrecs[0], doc_text)
         apply_boleto_document_number(vrecs[0], doc_text)
     for v in vrecs:

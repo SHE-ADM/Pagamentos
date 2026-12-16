@@ -416,6 +416,97 @@ class AmountAnchorTest(unittest.TestCase):
         vis.assert_not_called()
 
 
+class ReplacementDueDateTest(unittest.TestCase):
+    """Releitura do valor que volta SEM vencimento: a data impressa não pode se perder.
+
+    Achado da revisão automática do PR 286: com o vencimento prorrogado impresso, o substituto
+    visual nascia com a data do fator. Executa `_extract_records`."""
+
+    PRINTED = "2026-12-28"                                  # 11 dias depois do fator
+    TEXT = LABELS_ONLY + "Vencimento 28/12/2026\n"
+    NO_CODE_TEXT = TEXT + "Total 1.234,56\n"               # sem código, o valor ancora no texto
+
+    def _run(self, text=TEXT, text_code=BARCODE, payload=None, **vision):
+        vision = {"due_date": None, **vision}
+        with mock.patch.object(E, "is_scanned_pdf", return_value=False), \
+                mock.patch.object(E, "extract_with_pdfplumber", return_value=(text, "pdf_text")), \
+                mock.patch.object(E, "extract_fields_with_claude",
+                                  return_value=payload or _text_payload()), \
+                mock.patch.object(E, "_try_barcode_vision", return_value=text_code), \
+                mock.patch.object(E, "extract_with_vision",
+                                  return_value=(_vision_json(**vision), "pdf_vision")) as vis:
+            recs = E._extract_records(Path("prorrogado.pdf"))
+        vis.assert_called_once()
+        self.assertEqual([r["extraction_source"] for r in recs], ["pdf_vision"])
+        return recs[0]
+
+    def _run_without_code(self, payload=None, **vision):
+        return self._run(text=self.NO_CODE_TEXT, text_code=None, payload=payload,
+                         amount=1234.56, barcode=None, **vision)
+
+    def test_printed_extension_survives_a_reading_without_code_or_date(self):
+        rec = self._run(barcode=None)
+        self.assertEqual(rec["barcode"], BARCODE)
+        self.assertEqual(rec["due_date"], self.PRINTED)
+
+    def test_printed_extension_survives_when_vision_read_the_code_itself(self):
+        """O builder aplica o fator antes de qualquer adoção de código: é a 2ª entrada."""
+        rec = self._run(barcode=BARCODE)
+        self.assertEqual(rec["barcode"], BARCODE)
+        self.assertEqual(rec["due_date"], self.PRINTED)
+
+    def test_the_only_due_date_note_is_the_divergence_from_the_factor(self):
+        for vision_code in (None, BARCODE):
+            with self.subTest(vision_code=vision_code):
+                notes = self._run(barcode=vision_code)["processing_notes"]
+                due_notes = [n for n in notes.split(" | ") if n.startswith("Vencimento")]
+                self.assertEqual(due_notes, [F.due_date_extension_note(self.PRINTED, DUE_DATE)])
+                self.assertNotIn(E.DUE_DATE_ABSENT_NOTE, notes)
+
+    def test_printed_date_replaces_the_presumed_one_when_there_is_no_code(self):
+        rec = self._run_without_code()
+        self.assertIsNone(rec.get("barcode"))
+        self.assertEqual(rec["due_date"], self.PRINTED)
+        self.assertNotIn(E.DUE_DATE_ABSENT_NOTE, rec["processing_notes"])
+        self.assertIn(f"Vencimento gravado {self.PRINTED} pelo texto impresso",
+                      rec["processing_notes"])
+
+    def test_a_date_the_vision_read_is_not_overridden(self):
+        rec = self._run(due_date="2026-12-22")
+        self.assertEqual(rec["due_date"], "2026-12-22")
+
+    def test_different_dates_under_the_label_decide_nothing(self):
+        rec = self._run(text=self.TEXT + "Próximo Vencimento 28/01/2027\n")
+        self.assertEqual(rec["due_date"], DUE_DATE)
+
+    def test_the_factor_still_arbitrates_the_printed_date(self):
+        """Mais de 60 dias além do fator não é prorrogação (dígito de ano ou de mês trocado)."""
+        rec = self._run(text=LABELS_ONLY + "Vencimento 28/12/2027\n")
+        self.assertEqual(rec["due_date"], DUE_DATE)
+
+    def test_the_date_of_another_title_is_not_borrowed(self):
+        """Vision leu OUTRO código íntegro, de mesmo valor e fator: o rótulo não é prova dele."""
+        other = _with_valid_dv(BARCODE[:-1] + ("2" if BARCODE[-1] != "2" else "3"))
+        self.assertNotEqual(other, BARCODE)
+        self.assertFalse(F.barcode_dv_refuted(other))
+        rec = self._run(barcode=other)
+        self.assertEqual(rec["barcode"], other)
+        self.assertEqual(rec["due_date"], DUE_DATE)
+
+    def test_guide_due_date_under_the_label_is_the_tax_one_and_is_not_applied(self):
+        rec = self._run_without_code(payload=_text_payload(document_type="gnre"),
+                                     document_type="gnre")
+        self.assertNotEqual(rec["due_date"], self.PRINTED)
+
+
+def _with_valid_dv(code: str) -> str:
+    """O mesmo código de 44 com o DV geral (posição 5) recalculado."""
+    body = code[:4] + code[5:]
+    total = sum(int(d) * (2 + i % 8) for i, d in enumerate(reversed(body)))
+    dv = 11 - total % 11
+    return body[:4] + str(1 if dv in (0, 10, 11) else dv) + body[4:]
+
+
 class AmountPrintedTest(unittest.TestCase):
 
     def test_printed_formats(self):

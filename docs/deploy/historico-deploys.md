@@ -1,5 +1,20 @@
 # Histórico de deploys
 
+## 2026-12-16 (3º) — Vencimento impresso mantido na releitura do valor
+
+`extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34. Sem dependência
+nova e sem tarefa a registrar de novo.
+
+**O que foi ao ar:** quando a releitura visual do valor não ancorado volta sem vencimento, o
+substituto recebe a data impressa sob "Vencimento", ainda arbitrada pelo fator. Antes entrava a data
+do código de barras (perdendo uma prorrogação) ou a presumida.
+**Origem:** comentário P2 da revisão automática no PR das duas cópias anteriores, reproduzido antes
+de corrigir.
+**Conferido** na produção: paridade 34/34 e hash de `extract_pdf.py` `67b253ba1da6`, o do DEV.
+**Não conferido:** nenhum caso real desde a cópia; contas gravadas pela releitura do valor antes
+desta cópia podem ter o vencimento do código no lugar do impresso, e não foram consultadas no
+banco.
+
 ## 2026-12-16 (2º) — Correções do review max e página cifrada isolada no carnê
 
 `extract_pdf.py` + manifesto, copiados pelo usuário. `check_deploy_parity.py` 34/34. Sem dependência
