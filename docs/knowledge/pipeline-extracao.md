@@ -2649,6 +2649,15 @@ precisa ser confirmado por algum registro visual e a guia federal (ou `tributo`)
 não passa pela releitura. O registro substituto também perdia o Beneficiário Final e o Nº do
 Documento impressos. As três ficaram em produção entre as duas cópias de 16/12/2026.
 
+**E o que o review não pegou (achado da revisão automática do PR, mesma data):** quando a leitura
+visual que substitui o registro volta **sem vencimento**, o fator do código preenchia a data e um
+vencimento prorrogado, impresso no boleto, se perdia (impresso 28/12, gravado o dia do fator); sem
+código, entrava a data presumida. São duas portas para o fator: o código herdado do registro de
+texto e o código que o próprio Vision leu, aplicado já no builder — corrigir só a adoção deixaria a
+segunda aberta. Hoje o substituto recebe a data sob o rótulo "Vencimento"
+(`_restore_printed_due_date`) e o fator a arbitra como a qualquer data lida. A data devolvida pelo
+modelo de texto não é usada: neste caminho ele é o suspeito.
+
 **Limites:** texto em que só campos secundários estão cifrados (fornecedor ou data, com o valor
 legível ou confirmado pelo código) não é detectado. Num carnê (≥ 2 boletos legíveis) a página
 cifrada é lida à parte pelo Vision, sem o resto do documento: se for o resumo do carnê e não um

@@ -231,6 +231,10 @@ Não era regressão: as contas 286-288, de junho, vieram do mesmo defeito.
   qualquer coisa) e 🔴 **código bancário de DV íntegro confirmado** por algum registro (senão uma
   dedução impressa venceria o código). No resto fica o registro com `UNANCHORED_WARNING_NOTE`. O
   substituto mantém o Beneficiário Final e o Nº do Documento impressos. API fora adia o e-mail.
+- 🔴 **Substituto que o Vision devolveu SEM vencimento recebe o impresso sob "Vencimento"**
+  (`_restore_printed_due_date`), ainda arbitrado pelo fator: senão a prorrogação virava a data do
+  código, ou a presumida. Não vale com data lida pelo Vision, código de outro título, guia nem
+  datas diferentes sob o rótulo; a data do modelo de texto não entra.
 - **Não usar ausência de data como sinal:** a cifra da 3261 produzia duas datas acidentais.
 - Testes: `tests/test_unreadable_text_layer.py`.
 
