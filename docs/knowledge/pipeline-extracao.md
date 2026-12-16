@@ -2647,7 +2647,7 @@ boleto de R$ 445,45, sem código de barras); e guia **federal** com boleto de ba
 código que a retém (a `guia_suspeita` virava conta). Hoje o zero nunca ancora, o código íntegro
 precisa ser confirmado por algum registro visual e a guia federal (ou `tributo`) com boleto de banco
 não passa pela releitura. O registro substituto também perdia o Beneficiário Final e o Nº do
-Documento impressos. As três ficaram em produção entre as duas cópias de 16/12/2026.
+Documento impressos. As três ficaram em produção entre as duas cópias de 16/12/2026, sem atingir nenhuma conta (conferido no banco: a releitura não substituiu registro nenhum no período).
 
 **E o que o review não pegou (achado da revisão automática do PR, mesma data):** quando a leitura
 visual que substitui o registro volta **sem vencimento**, o fator do código preenchia a data e um
