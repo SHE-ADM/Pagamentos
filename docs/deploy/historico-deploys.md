@@ -11,9 +11,9 @@ do código de barras (perdendo uma prorrogação) ou a presumida.
 **Origem:** comentário P2 da revisão automática no PR das duas cópias anteriores, reproduzido antes
 de corrigir.
 **Conferido** na produção: paridade 34/34 e hash de `extract_pdf.py` `67b253ba1da6`, o do DEV.
-**Não conferido:** nenhum caso real desde a cópia; contas gravadas pela releitura do valor antes
-desta cópia podem ter o vencimento do código no lugar do impresso, e não foram consultadas no
-banco.
+**Não conferido:** nenhum caso real desde a cópia.
+**Conferido no banco** (16/12, somente leitura): nenhuma conta, linha de `/erros` ou registro de
+`audit_log` com a nota da releitura do valor, então o defeito não atingiu conta nenhuma.
 
 ## 2026-12-16 (2º) — Correções do review max e página cifrada isolada no carnê
 
@@ -32,7 +32,8 @@ manifesto.
 (conta não criada, valor de uma dedução sem código de barras, guia federal suspeita virando conta).
 Em mudança do pipeline, o review vem antes da cópia.
 **Não conferido:** nenhum PDF cifrado real nem releitura de valor não ancorado em produção desde a
-cópia; contas e erros gravados entre as duas cópias não foram consultados no banco.
+cópia. As contas e os erros gravados entre as duas cópias foram consultados depois, na mesma data:
+nenhum passou pela releitura, então as três regressões não atingiram dado.
 
 ## 2026-12-16 — PDF com camada de texto cifrada
 
